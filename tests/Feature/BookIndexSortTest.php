@@ -85,6 +85,7 @@ class BookIndexSortTest extends TestCase
         $reviewer = User::factory()->create();
         $books = [];
 
+        // 同タイトルでは登録日時の前後・同値にかかわらずID昇順となることを確認する。
         foreach (['2026-11-02', '2026-11-01', '2026-11-02', '2026-11-01'] as $date) {
             $book = Book::factory()->create(['title' => 'Same title', 'created_at' => $date.' 12:00:00']);
             Review::factory()->create(['book_id' => $book->id, 'user_id' => $reviewer->id, 'rating' => 4]);
@@ -105,7 +106,7 @@ class BookIndexSortTest extends TestCase
             '最新順' => ['latest', [2, 0, 3, 1]],
             '互換最新順' => ['newest', [2, 0, 3, 1]],
             '古い順' => ['oldest', [1, 3, 0, 2]],
-            '同タイトル' => ['title', [2, 0, 3, 1]],
+            '同タイトルは日時によらずID昇順' => ['title', [0, 1, 2, 3]],
             '同平均' => ['rating', [2, 0, 3, 1]],
         ];
     }

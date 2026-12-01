@@ -195,7 +195,7 @@ class BookController extends Controller
     {
         return match ($sort) {
             'oldest' => $query->orderBy('created_at')->orderBy('id'),
-            'title' => $query->orderBy('title')->orderByDesc('created_at')->orderByDesc('id'),
+            'title' => $query->orderBy('title')->orderBy('id'),
             'rating' => $query->orderByRaw('reviews_avg_rating IS NULL ASC')
                 ->orderByDesc('reviews_avg_rating')
                 ->orderByDesc('created_at')

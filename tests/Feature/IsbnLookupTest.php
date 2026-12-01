@@ -7,6 +7,8 @@ use App\Models\Genre;
 use App\Models\Review;
 use App\Models\User;
 use App\Services\GoogleBooksService;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request as PsrRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -81,7 +83,7 @@ class IsbnLookupTest extends TestCase
         $this->fakeBooks([$this->candidate()]);
 
         $this->get(self::URL.'?isbn=0000000000000')->assertOk()->assertExactJson([
-            'title' => '取得した書籍', 'author' => '著者A / 著者B', 'description' => '説明&補足',
+            'title' => '取得した書籍', 'author' => '著者A、著者B', 'description' => '説明&補足',
             'image_url' => 'https://example.com/cover.jpg', 'published_date' => '2024-02-29',
         ]);
         Http::assertSentCount(1);
@@ -112,15 +114,17 @@ class IsbnLookupTest extends TestCase
         $this->assertFalse($seenOptions['allow_redirects']);
     }
 
-    public function test_出版日項目の欠落では全項目の自動入力を中止する(): void
+    public function test_出版日項目が欠落しても取得できた項目を返す(): void
     {
         $this->actingAs(User::factory()->create());
         $candidate = $this->candidate();
         unset($candidate['volumeInfo']['publishedDate']);
         $this->fakeBooks([$candidate]);
-        $response = $this->get(self::URL)->assertStatus(422);
-        $this->assertSame(['error'], array_keys($response->json()));
-        $response->assertJsonPath('error', '出版日を確認できないため自動入力しませんでした。現在の入力内容は変更していません。書籍を確認し、手入力してください。');
+        $this->get(self::URL)->assertOk()->assertExactJson([
+            'title' => '取得した書籍', 'author' => '著者A、著者B',
+            'description' => '説明&補足', 'image_url' => 'https://example.com/cover.jpg',
+            'published_date' => '',
+        ]);
         Http::assertSentCount(1);
     }
 
@@ -138,27 +142,47 @@ class IsbnLookupTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_一致かつ自動入力可能な候補を応答順で選び項目を混合しない(): void
+    public function test_最初の完全一致候補から取得し後続候補の項目を混ぜない(): void
     {
         $this->actingAs(User::factory()->create());
         $this->fakeBooks([
             $this->candidate(['title' => '不一致'], '9781234567891'),
-            $this->candidate(['title' => '日付不足', 'publishedDate' => '2024']),
-            $this->candidate(['title' => '上限超過', 'authors' => [str_repeat('著', 256)]]),
-            $this->candidate(['title' => '採用', 'description' => null, 'imageLinks' => null]),
-            $this->candidate(['title' => '後の候補']),
+            $this->candidate(['title' => '最初の一致', 'publishedDate' => '2024', 'description' => null, 'imageLinks' => null]),
+            $this->candidate(['title' => '後の一致']),
         ]);
-        $this->get(self::URL)->assertOk()->assertJsonPath('title', '採用')->assertJsonPath('description', '')->assertJsonPath('image_url', '');
+        $this->get(self::URL)->assertOk()->assertExactJson([
+            'title' => '最初の一致', 'author' => '著者A、著者B',
+            'description' => '', 'image_url' => '', 'published_date' => '',
+        ]);
         Http::assertSentCount(1);
     }
 
+    public function test_最初の完全一致候補が上限を超えたら後続候補に切り替えない(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $before = $this->snapshot();
+        $this->fakeBooks([
+            $this->candidate(['authors' => [str_repeat('著', 256)]]),
+            $this->candidate(),
+        ]);
+        $this->get(self::URL)->assertUnprocessable()->assertExactJson([
+            'error' => '取得情報が入力上限を超えるため自動入力しませんでした。現在の入力内容は変更していません。手入力してください。',
+        ]);
+        Http::assertSentCount(1);
+        $this->assertSame($before, $this->snapshot());
+    }
+
     #[DataProvider('出版日不正')]
-    public function test_出版日不足では成功データを返さない(mixed $date): void
+    public function test_不完全な出版日は空文字で返し業務データを保持する(mixed $date): void
     {
         $this->actingAs(User::factory()->create());
         $before = $this->snapshot();
         $this->fakeBooks([$this->candidate(['publishedDate' => $date])]);
-        $this->get(self::URL)->assertStatus(422)->assertExactJson(['error' => '出版日を確認できないため自動入力しませんでした。現在の入力内容は変更していません。書籍を確認し、手入力してください。']);
+        $this->get(self::URL)->assertOk()->assertExactJson([
+            'title' => '取得した書籍', 'author' => '著者A、著者B',
+            'description' => '説明&補足', 'image_url' => 'https://example.com/cover.jpg',
+            'published_date' => '',
+        ]);
         Http::assertSentCount(1);
         $this->assertSame($before, $this->snapshot());
     }
@@ -203,11 +227,11 @@ class IsbnLookupTest extends TestCase
             '著者上限' => [['authors' => [str_repeat('著', 255)]], 200, 'author', str_repeat('著', 255)],
             '著者超過' => [['authors' => [str_repeat('著', 256)]], 422, null, null],
             '複数著者の連結後255文字' => [
-                ['authors' => [str_repeat('著', 126), str_repeat('者', 126)]],
-                200, 'author', str_repeat('著', 126).' / '.str_repeat('者', 126),
+                ['authors' => [str_repeat('著', 127), str_repeat('者', 127)]],
+                200, 'author', str_repeat('著', 127).'、'.str_repeat('者', 127),
             ],
             '複数著者の連結後256文字' => [
-                ['authors' => [str_repeat('著', 126), str_repeat('者', 127)]],
+                ['authors' => [str_repeat('著', 127), str_repeat('者', 128)]],
                 422, null, null,
             ],
             '説明上限' => [['description' => str_repeat('説', 10000)], 200, 'description', str_repeat('説', 10000)],
@@ -322,7 +346,7 @@ class IsbnLookupTest extends TestCase
         $this->fakeBooks($items);
         $this->get(self::URL)->assertOk()->assertExactJson([
             'title' => '後続の完全一致候補',
-            'author' => '著者A / 著者B',
+            'author' => '著者A、著者B',
             'description' => '説明&補足',
             'image_url' => 'https://example.com/cover.jpg',
             'published_date' => '2024-02-29',
@@ -332,21 +356,52 @@ class IsbnLookupTest extends TestCase
     }
 
     #[DataProvider('通信障害')]
-    public function test_通信障害を503で返す(string $reason): void
+    public function test_通信障害をエラー番号に応じて返し業務データを保持する(?int $errno, string $reason, int $status, string $message): void
     {
         $this->actingAs(User::factory()->create());
+        $before = $this->snapshot();
         $attempts = 0;
-        Http::fake(function () use (&$attempts, $reason) {
+        Http::fake(function () use (&$attempts, $errno, $reason) {
             $attempts++;
-            throw new ConnectionException($reason.' fake-test-key');
+            // Laravelの実際のラップ処理を通し、本文に依存せず原因を判別する。
+            throw new ConnectException(
+                $reason.' fake-test-key',
+                new PsrRequest('GET', 'https://www.googleapis.com/books/v1/volumes?key=fake-test-key'),
+                null,
+                $errno === null ? [] : ['errno' => $errno]
+            );
         });
-        $this->get(self::URL)->assertStatus(503)->assertDontSee('fake-test-key');
+        $this->get(self::URL)->assertStatus($status)
+            ->assertExactJson(['error' => $message])
+            ->assertDontSee('fake-test-key')->assertDontSee('www.googleapis.com');
         $this->assertSame(1, $attempts);
+        $this->assertSame($before, $this->snapshot());
     }
 
     public static function 通信障害(): array
     {
-        return ['接続失敗' => ['connection failed'], 'タイムアウト' => ['timeout']];
+        return [
+            '名前解決失敗' => [6, 'name resolution failed', 502, '書籍情報の取得に失敗しました。'],
+            '接続失敗は本文にtimeoutがあっても502' => [7, 'timeout', 502, '書籍情報の取得に失敗しました。'],
+            'タイムアウトは本文によらず504' => [28, 'connection failed', 504, '書籍情報の取得がタイムアウトしました。'],
+            '原因情報なしは本文にtimeoutがあっても502' => [null, 'timeout', 502, '書籍情報の取得に失敗しました。'],
+        ];
+    }
+
+    public function test_前の例外がない通信障害も本文で推測せず502を返す(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $before = $this->snapshot();
+        $attempts = 0;
+        Http::fake(function () use (&$attempts) {
+            $attempts++;
+            throw new ConnectionException('timeout fake-test-key');
+        });
+        $this->get(self::URL)->assertStatus(502)
+            ->assertExactJson(['error' => '書籍情報の取得に失敗しました。'])
+            ->assertDontSee('fake-test-key');
+        $this->assertSame(1, $attempts);
+        $this->assertSame($before, $this->snapshot());
     }
 
     public function test_予期しない例外も内部情報なしの500にする(): void
