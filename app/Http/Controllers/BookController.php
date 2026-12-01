@@ -101,6 +101,7 @@ class BookController extends Controller
 
         $attributes = $request->safe()->except('genres');
         $attributes['user_id'] = $request->user()->id;
+        $attributes['published_date'] = $attributes['published_date'] ?? null;
         $genreIds = $request->validated('genres');
 
         try {
@@ -149,7 +150,7 @@ class BookController extends Controller
     }
 
     /**
-     * 書籍情報と選択ジャンルを更新する。
+     * 書籍情報と選択ジャンルを更新する。出版日は省略なら保持し、明示NULLなら消去する。
      */
     public function update(UpdateBookRequest $request, Book $book): RedirectResponse
     {
@@ -194,7 +195,7 @@ class BookController extends Controller
     {
         return match ($sort) {
             'oldest' => $query->orderBy('created_at')->orderBy('id'),
-            'title' => $query->orderBy('title')->orderByDesc('created_at')->orderByDesc('id'),
+            'title' => $query->orderBy('title')->orderBy('id'),
             'rating' => $query->orderByRaw('reviews_avg_rating IS NULL ASC')
                 ->orderByDesc('reviews_avg_rating')
                 ->orderByDesc('created_at')
