@@ -34,7 +34,7 @@ class ReadingReportReviewCrudIntegrationTest extends TestCase
         $this->assertSame('testing', $result->database_name);
     }
 
-    // 集計値・代表評価・順位は、ユーザー承認済み暫定仕様の独立期待値。
+    // 集計値・代表評価・順位は、H091〜H096のPM明示回答に基づく正式仕様の独立期待値。
     public function test_未読書籍への投稿後に本人の四統計を再表示する(): void
     {
         [$a, $b, $x, $y, $g, $h] = $this->makeFixture();
@@ -93,7 +93,7 @@ class ReadingReportReviewCrudIntegrationTest extends TestCase
         $this->assertDatabaseCount('reviews', 3);
         $this->assertReport($a, [
             'summary' => [3, 2, 11 / 3], 'distribution' => [0, 0, 1, 2, 0],
-            'books' => [[$x, 4], [$y, 4]], 'genres' => [[$h, 1, 4.0], [$g, 2, 3.5]],
+            'books' => [[$y, 4], [$x, 4]], 'genres' => [[$h, 1, 4.0], [$g, 2, 3.5]],
         ]);
     }
 
@@ -281,11 +281,13 @@ class ReadingReportReviewCrudIntegrationTest extends TestCase
         $b = User::factory()->create(['name' => '会員B']);
         $g = Genre::factory()->create(['name' => 'ジャンルG']);
         $h = Genre::factory()->create(['name' => 'ジャンルH']);
-        $x = Book::factory()->for($b)->create(['title' => '書籍X', 'author' => '著者X']);
-        $y = Book::factory()->for($a)->create(['title' => '書籍Y', 'author' => '著者Y']);
+        $x = Book::factory()->for($b)->create(['title' => '書籍X', 'author' => '著者X', 'created_at' => '2026-11-20 10:00:00']);
+        $y = Book::factory()->for($a)->create(['title' => '書籍Y', 'author' => '著者Y', 'created_at' => '2026-11-20 10:00:00']);
         $x->genres()->sync([$g->id]);
         $y->genres()->sync([$h->id]);
         $this->assertLessThan($y->id, $x->id);
+        $this->assertSame('2026-11-20 10:00:00', $x->getRawOriginal('created_at'));
+        $this->assertSame('2026-11-20 10:00:00', $y->getRawOriginal('created_at'));
 
         return [$a, $b, $x, $y, $g, $h];
     }
