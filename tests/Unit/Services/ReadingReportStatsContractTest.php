@@ -27,8 +27,8 @@ class ReadingReportStatsContractTest extends TestCase
         $this->assertSame($basic['summary'], $stats['summary']);
         $this->assertSame($basic['rating_distribution']->all(), $stats['rating_distribution']->all());
         $this->assertSame([
-            ['id' => 10, 'title' => '書籍10', 'author' => '著者10', 'rating' => 5],
             ['id' => 30, 'title' => '書籍30', 'author' => '著者30', 'rating' => 5],
+            ['id' => 10, 'title' => '書籍10', 'author' => '著者10', 'rating' => 5],
             ['id' => 20, 'title' => '書籍20', 'author' => '著者20', 'rating' => 4],
         ], $stats['top_rated_books']);
         $this->assertSame([5, 5, 4], array_column($stats['top_rated_books'], 'rating'));
@@ -127,7 +127,10 @@ class ReadingReportStatsContractTest extends TestCase
         $reviews = [];
         foreach ($entries as [$id, $ratings, $genreIds]) {
             $book = new Book;
-            $book->setRawAttributes(['id' => $id, 'title' => '書籍'.$id, 'author' => '著者'.$id], true);
+            $book->setRawAttributes([
+                'id' => $id, 'title' => '書籍'.$id, 'author' => '著者'.$id,
+                'created_at' => '2026-11-20 10:00:00',
+            ], true);
             $book->setRelation('genres', new Collection(array_map(fn (int $genreId): Genre => $genres[$genreId], $genreIds)));
             foreach ($ratings as $rating) {
                 $review = new Review;

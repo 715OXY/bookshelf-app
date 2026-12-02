@@ -26,17 +26,17 @@ class ReadingReportStatsIntegrationTest extends TestCase
         $this->assertSame('testing', $result->database_name);
     }
 
-    // 集計単位・代表評価・副ソートはユーザー承認済み暫定仕様に基づく。
+    // 集計単位・代表評価・副ソートはPM承認済み仕様の独立期待値。
     public function test_本人レビューを登録者に関係なく四統計へ反映する(): void
     {
         $user = User::factory()->create();
         $otherUser = User::factory()->create();
         $novel = Genre::factory()->create(['name' => '小説']);
         $mystery = Genre::factory()->create(['name' => 'ミステリー']);
-        $bookA = Book::factory()->for($otherUser)->create(['title' => '書籍A', 'author' => '著者A']);
-        $bookB = Book::factory()->for($user)->create(['title' => '書籍B', 'author' => '著者B']);
-        $bookC = Book::factory()->for($otherUser)->create(['title' => '書籍C', 'author' => '著者C']);
-        $bookD = Book::factory()->for($user)->create(['title' => '書籍D', 'author' => '著者D']);
+        $bookA = Book::factory()->for($otherUser)->create(['title' => '書籍A', 'author' => '著者A', 'created_at' => '2026-11-20 10:00:00']);
+        $bookB = Book::factory()->for($user)->create(['title' => '書籍B', 'author' => '著者B', 'created_at' => '2026-11-20 10:00:00']);
+        $bookC = Book::factory()->for($otherUser)->create(['title' => '書籍C', 'author' => '著者C', 'created_at' => '2026-11-20 10:00:00']);
+        $bookD = Book::factory()->for($user)->create(['title' => '書籍D', 'author' => '著者D', 'created_at' => '2026-11-20 10:00:00']);
         $bookA->genres()->sync([$novel->id, $mystery->id]);
         $bookB->genres()->sync([$novel->id]);
         $bookC->genres()->detach();
@@ -52,12 +52,12 @@ class ReadingReportStatsIntegrationTest extends TestCase
 
         $stats = $this->assertStatsFor(
             app(ReadingReportService::class), $user, $ids, [5, 4, 3.6], [1, 0, 1, 1, 2],
-            [[$bookA->id, 5], [$bookC->id, 5], [$bookB->id, 4]],
+            [[$bookC->id, 5], [$bookA->id, 5], [$bookB->id, 4]],
             [[$novel->id, 3, 10 / 3], [$mystery->id, 3, 3.0]]
         );
 
-        $this->assertSame(['書籍A', '書籍C', '書籍B'], array_column($stats['top_rated_books'], 'title'));
-        $this->assertSame(['著者A', '著者C', '著者B'], array_column($stats['top_rated_books'], 'author'));
+        $this->assertSame(['書籍C', '書籍A', '書籍B'], array_column($stats['top_rated_books'], 'title'));
+        $this->assertSame(['著者C', '著者A', '著者B'], array_column($stats['top_rated_books'], 'author'));
         $this->assertSame(['小説', 'ミステリー'], array_column($stats['genre_ratings'], 'name'));
     }
 
@@ -68,8 +68,8 @@ class ReadingReportStatsIntegrationTest extends TestCase
         $emptyUser = User::factory()->create();
         $genreA = Genre::factory()->create(['name' => '会員Aのジャンル']);
         $genreB = Genre::factory()->create(['name' => '会員Bのジャンル']);
-        $bookA = Book::factory()->for($otherUser)->create();
-        $bookB = Book::factory()->for($user)->create();
+        $bookA = Book::factory()->for($otherUser)->create(['created_at' => '2026-11-20 10:00:00']);
+        $bookB = Book::factory()->for($user)->create(['created_at' => '2026-11-20 10:00:00']);
         $bookA->genres()->sync([$genreA->id]);
         $bookB->genres()->sync([$genreB->id]);
         $reviewA = Review::factory()->for($user)->for($bookA)->create(['rating' => 4]);
@@ -88,9 +88,9 @@ class ReadingReportStatsIntegrationTest extends TestCase
         $user = User::factory()->create();
         $genreA = Genre::factory()->create();
         $genreB = Genre::factory()->create();
-        // Bの書籍IDを小さくし、Aの評価更新時に書籍順位も逆転させる。
-        $bookB = Book::factory()->for($user)->create();
-        $bookA = Book::factory()->for($user)->create();
+        // 登録日時を揃え、同評価ではIDの大きいAを先にする。
+        $bookB = Book::factory()->for($user)->create(['created_at' => '2026-11-20 10:00:00']);
+        $bookA = Book::factory()->for($user)->create(['created_at' => '2026-11-20 10:00:00']);
         $bookA->genres()->sync([$genreA->id]);
         $bookB->genres()->sync([$genreB->id]);
         $reviewA = Review::factory()->for($user)->for($bookA)->create(['rating' => 3]);
@@ -107,7 +107,7 @@ class ReadingReportStatsIntegrationTest extends TestCase
 
         $highest->update(['rating' => 4]);
 
-        $this->assertStatsFor($service, $user, $withAdded, [3, 2, 11 / 3], [0, 0, 1, 2, 0], [[$bookB->id, 4], [$bookA->id, 4]], [[$genreB->id, 1, 4.0], [$genreA->id, 2, 3.5]]);
+        $this->assertStatsFor($service, $user, $withAdded, [3, 2, 11 / 3], [0, 0, 1, 2, 0], [[$bookA->id, 4], [$bookB->id, 4]], [[$genreB->id, 1, 4.0], [$genreA->id, 2, 3.5]]);
 
         $highest->delete();
 

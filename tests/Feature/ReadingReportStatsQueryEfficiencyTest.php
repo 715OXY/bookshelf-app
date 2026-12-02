@@ -103,6 +103,7 @@ class ReadingReportStatsQueryEfficiencyTest extends TestCase
             $book = Book::factory()->for($user)->create([
                 'title' => '計測書籍'.$number, 'author' => '計測著者'.$number,
                 'isbn' => sprintf('978000000%04d', $number), 'published_date' => '2026-11-01',
+                'created_at' => '2026-11-20 10:00:00',
             ]);
             $firstGenre = Genre::factory()->create(['name' => '計測ジャンル'.$number.'A']);
             $secondGenre = Genre::factory()->create(['name' => '計測ジャンル'.$number.'B']);
@@ -135,10 +136,10 @@ class ReadingReportStatsQueryEfficiencyTest extends TestCase
         $this->assertSame($count * 2, $stats['rating_distribution']->sum());
         $this->assertTrue(array_is_list($stats['top_rated_books']));
         $this->assertTrue(array_is_list($stats['genre_ratings']));
-        // Fixtureは数値ID昇順に作成。全候補が同評価・同件数なので先頭5件が期待順位。
+        // 同評価・同登録日時の書籍はID降順、同平均・同件数のジャンルはID昇順。
         $this->assertSame(array_map(fn (Book $book): array => [
             'id' => $book->id, 'title' => $book->title, 'author' => $book->author, 'rating' => 5,
-        ], array_slice($books, 0, 5)), $stats['top_rated_books']);
+        ], array_slice(array_reverse($books), 0, 5)), $stats['top_rated_books']);
         $this->assertSame(array_map(fn (Genre $genre): array => [
             'id' => $genre->id, 'name' => $genre->name, 'count' => 2, 'average_rating' => 4.5,
         ], array_slice($genres, 0, 5)), $stats['genre_ratings']);

@@ -100,7 +100,8 @@ class ReadingReportService
 
     /**
      * 本人レビューを書籍ID単位で集約し、最高評価4以上の書籍を最大5件返す。
-     * 代表評価降順・書籍IDの数値昇順で並べ、先読み済みbookの表示情報を使う。
+     * 代表評価・保存済み書籍登録日時・数値の書籍IDの降順で並べる。
+     * 同評価では登録日時NULLを後順位とし、内部比較情報は返却しない。
      * 入力はgetReviewsFor()による本人の全レビューで、bookとbook.genresが先読み済みとする。
      *
      * @param  Collection<int, Review>  $reviews
@@ -119,13 +120,21 @@ class ReadingReportService
                     'title' => (string) $book->title,
                     'author' => (string) $book->author,
                     'rating' => $rating,
+                    '_registered_at' => $book->getRawOriginal('created_at'),
                 ];
             })
             ->filter(fn (array $book): bool => $book['rating'] >= 4)
             ->sort(fn (array $left, array $right): int => ($right['rating'] <=> $left['rating'])
-                ?: ($left['id'] <=> $right['id']))
+                ?: strcmp($right['_registered_at'] ?? '', $left['_registered_at'] ?? '')
+                ?: ($right['id'] <=> $left['id']))
             ->take(5)
             ->values()
+            ->map(fn (array $book): array => [
+                'id' => $book['id'],
+                'title' => $book['title'],
+                'author' => $book['author'],
+                'rating' => $book['rating'],
+            ])
             ->all();
     }
 
