@@ -10,11 +10,17 @@ use RuntimeException;
 
 class BookSeeder extends Seeder
 {
+    /**
+     * 空DBへの初回投入では、各書籍の登録者を会員からランダムに割り当てる。
+     * 既存ISBNの書籍属性は上書きせず、ジャンル関連は同期する。
+     *
+     * @throws RuntimeException 会員が存在しない場合
+     */
     public function run(): void
     {
-        $user = User::first();
+        $users = User::all();
 
-        if ($user === null) {
+        if ($users->isEmpty()) {
             throw new RuntimeException('先にUserSeederを実行してください。');
         }
 
@@ -125,7 +131,7 @@ class BookSeeder extends Seeder
             $book = Book::firstOrCreate(
                 ['isbn' => $isbn],
                 [
-                    'user_id' => $user->id,
+                    'user_id' => $users->random()->id,
                     'title' => $title,
                     'author' => $author,
                     'published_date' => $publishedDate,

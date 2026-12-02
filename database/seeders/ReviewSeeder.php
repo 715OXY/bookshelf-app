@@ -10,6 +10,12 @@ use RuntimeException;
 
 class ReviewSeeder extends Seeder
 {
+    /**
+     * 指定5会員・11冊に対し、各書籍へ2〜4件のレビューを追加する。
+     * 再実行時は既存レビューを変更せず、新しいレビューを追加する。
+     *
+     * @throws RuntimeException 会員数または書籍数が事前条件と異なる場合
+     */
     public function run(): void
     {
         $users = User::orderBy('id')->get();
@@ -21,28 +27,47 @@ class ReviewSeeder extends Seeder
             );
         }
 
+        /** @var array<int, list<string>> $comments */
         $comments = [
-            3 => '内容を理解するきっかけになりました。気になる部分をもう一度読みたいです。',
-            4 => '読み進めるほど理解が深まりました。印象に残る一冊です。',
-            5 => 'とても読み応えがありました。ぜひ繰り返し読みたい一冊です。',
+            5 => [
+                '素晴らしい本でした！',
+                '人生が変わりました。',
+                '何度も読み返しています。',
+            ],
+            4 => [
+                'とても参考になりました。',
+                '読みやすくておすすめです。',
+                '期待通りの内容でした。',
+            ],
+            3 => [
+                '普通でした。',
+                '可もなく不可もなく。',
+                '期待したほどではなかった。',
+            ],
+            2 => [
+                '少し期待外れでした。',
+                '内容が薄い印象。',
+                'もう少し深掘りしてほしかった。',
+            ],
+            1 => [
+                '残念ながら合いませんでした。',
+                '期待と違いました。',
+            ],
         ];
 
-        foreach ($books as $bookIndex => $book) {
-            $reviewCount = $bookIndex === 10 ? 2 : 3;
+        $books->each(function (Book $book) use ($users, $comments): void {
+            $reviewCount = rand(2, 4);
 
-            for ($index = 0; $index < $reviewCount; $index++) {
-                $user = $users->get(
-                    ($bookIndex + $index) % $users->count()
-                );
-                $rating = 3 + (($bookIndex + $index) % 3);
+            $users->random($reviewCount)->each(function (User $user) use ($book, $comments): void {
+                $rating = rand(1, 5);
 
                 Review::create([
                     'user_id' => $user->id,
                     'book_id' => $book->id,
                     'rating' => $rating,
-                    'comment' => "『{$book->title}』を読みました。{$comments[$rating]}",
+                    'comment' => collect($comments[$rating])->random(),
                 ]);
-            }
-        }
+            });
+        });
     }
 }
