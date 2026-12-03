@@ -1,5 +1,8 @@
 # 読書計画・通知：採用仕様・検証記録
 
+> 1〜12節はIssue #91の設計・検証・承認履歴を保持した記録であり、未実装・未検証等の記述も当時の状態を示す。
+> Issue #92の実装後の状態・採用仕様・検証結果は13節を参照する。
+
 ## 1. 対象と根拠
 
 - 対象マイルストーン：MS15「★読書計画＋リマインダー通知」
@@ -366,3 +369,209 @@ STEP 5-D-1ではユーザー最終承認を反映し、PM回答待ちによる�
 - [MS11 Advanced Blade導入・引継ぎ記録](ms11-advanced-blade-handover.md)（当時の履歴）
 - [マイ読書レポート設計・検証記録](reading-report.md)（先行マイルストーンの記録形式・履歴）
 - [DB安全機構](../tests/CreatesApplication.php)・[モデルUnit基盤](../tests/Unit/Models/ModelTestCase.php)
+
+## 13. Issue #92：読書計画CRUD・状態絞り込み・読了（2026-12-03）
+
+### 13-1. 対象・根拠・承認状態
+
+- 対象：[#92「読書計画CRUD」](https://github.com/715OXY/bookshelf-app/issues/92)、STEP 1-B〜3-A・3-B-1-R1・3-C-2〜4-A。
+- ブランチ：feature/issue-92-reading-plan-crud。
+- 基準HEAD：6d1533a16da362c7b278cadd90f1dc09b5ded09a。
+- レビュー対象：上記HEADに実装・テスト11ファイルの未コミット変更を加えた状態。基準HEADは今回の実装コミットではない。
+- 根拠：ユーザー承認済み正式作業指示、Issue #92の受入条件、実コード・テスト・提供Blade、ユーザーが共有した実行・ブラウザ検証結果。
+- 開発標準：Laravel AI駆動開発標準 v1.0 — Lite、AGENTS.md v1.2。
+
+以下はユーザー承認済みの採用仕様であり、PM正式回答・正式承認を取得した記録ではない。
+
+| 確認事項 | 採用仕様・管理方針 |
+|---|---|
+| シート8-1 No.160〜162の条件・文言の不整合 | 文言は変更せず、13-4節の検証条件と日本語メッセージの対応を採用する。Excel原本の再照合・更新は今回行っていない |
+| H113／H114：完了計画の編集 | 編集GET・更新PUTを403で拒否する |
+| H115と提供Blade：期限切れ計画の読了 | 提供Bladeの読了ボタンを変更せず、バックエンドで403を返す |
+| 日本時間・UTC | 期日判定はAsia/Tokyo、完了日時の保存はUTC、表示は既存キャストによる日本時間とする |
+
+2026-12-03のユーザー承認方針に従い、PM未回答事項はヒアリング項目として管理し、開発停止条件としない。
+回答を取得した場合は採用仕様との差分・影響を整理し、承認を経て必要な変更・再検証を行う。
+
+### 13-2. 実装ファイル・7ルート・認可
+
+| ファイル | 責務 |
+|---|---|
+| [ReadingPlanController](../app/Http/Controllers/ReadingPlanController.php) | 本人限定一覧、全書籍の選択、CRUD・読了、状態再確認・トランザクション・指定UNIQUE違反の変換 |
+| [StoreReadingPlanRequest](../app/Http/Requests/StoreReadingPlanRequest.php) | 登録の認可・入力検証・日本語エラー・安全な旧入力 |
+| [UpdateReadingPlanRequest](../app/Http/Requests/UpdateReadingPlanRequest.php) | 入力検証前の所有者・状態認可、期日検証、自身を除く重複確認 |
+| [ReadingPlanPolicy](../app/Policies/ReadingPlanPolicy.php) | 所有者・状態別の操作制限 |
+| [AuthServiceProvider](../app/Providers/AuthServiceProvider.php) | ReadingPlanとPolicyの対応登録 |
+| [routes/web.php](../routes/web.php) | 既存auth:webグループへの7ルート追加 |
+
+| HTTP | URI | ルート名 | 処理 |
+|---|---|---|---|
+| GET | /reading-plans | reading-plans.index | 本人の一覧・状態絞り込み |
+| GET | /reading-plans/create | reading-plans.create | 作成フォーム |
+| POST | /reading-plans | reading-plans.store | 登録 |
+| GET | /reading-plans/{plan}/edit | reading-plans.edit | 編集フォーム |
+| PUT | /reading-plans/{plan} | reading-plans.update | 期日変更・再開 |
+| DELETE | /reading-plans/{plan} | reading-plans.destroy | 削除 |
+| POST | /reading-plans/{plan}/complete | reading-plans.complete | 読了 |
+
+全ルートはauth:web（Authenticate:web）の対象。未認証は既存ログイン処理に従い、
+{plan}は暗黙のRoute Model Bindingで解決する。認証済みで対象が存在しなければ404、非所有者の操作は403となる。
+一覧は認証会員のreadingPlans()から取得する。作成画面の書籍は登録者で制限せず、全書籍を選択可能とする。
+
+| 所有者の計画状態 | 編集GET・更新PUT | 読了POST | 削除DELETE |
+|---|---|---|---|
+| 進行中 | 許可 | 許可（自動失効前なら期日超過後も可能） | 許可 |
+| 完了 | 403 | 403 | 許可 |
+| 期限切れ | 許可 | 403 | 許可 |
+
+非所有者は上記すべての操作を403で拒否する。更新FormRequestは入力検証より先に認可し、
+不正な入力を送っても認可エラーを入力エラーへ置き換えない。
+
+### 13-3. 画面接続・状態遷移
+
+- PG15一覧へ$readingPlans・$currentStatusを渡す。bookをEager Loadingし、target_date昇順・同一期日のid降順で取得する。
+- statusが3状態の内部値なら絞り込み、それ以外の値・配列等の型は「すべて」へ戻す。$currentStatusは内部値または空文字列とし、提供Bladeの厳密比較に合わせる。
+- PG16作成へid・title・authorの$books、PG17編集へbook取得済みの$readingPlanを渡す。ページネーション・検索は追加しない。
+- 提供Blade・CSS・Tailwind、既存Model・Migrationは変更していない。期限切れ計画の読了ボタンは表示されたままで、要求時に403となる。
+
+| 操作 | 状態・日時 | 保存する入力 |
+|---|---|---|
+| 登録 | 進行中。completed_at・expired_atはNULL | book_id・target_dateのみ。user_idは認証会員の関連から設定 |
+| 進行中の期日変更 | 進行中を維持 | target_dateのみ |
+| 期限切れの期日変更 | 進行中へ再開し、expired_atをNULLへ戻す | 当日以降のtarget_dateのみ。別の進行中計画と重複すれば拒否 |
+| 読了 | 進行中→完了。completed_atに実際の操作日時をUTC保存 | リクエストの状態・日時は使用しない |
+| 削除 | 所有者の全状態を物理削除。既存通知履歴を保持 | リクエストの属性書換えは行わない |
+
+所有者・書籍・状態・完了日時・失効日時・生成列・監査日時の不正な書換えを受け付けない。
+成功後はすべてreading-plans.indexへリダイレクトし、session('success')へ以下を設定する。
+
+| 操作 | 成功メッセージ |
+|---|---|
+| 登録 | 読書計画を登録しました。 |
+| 更新 | 読書計画を更新しました。 |
+| 読了 | 読書計画を完了しました。 |
+| 削除 | 読書計画を削除しました。 |
+
+読了取消・レビュー投稿による自動読了、自動失効・通知発行・既読化は今回追加していない。
+
+### 13-4. FormRequest・日本語メッセージ・旧入力
+
+| 入力・対象 | 検証条件 | メッセージ |
+|---|---|---|
+| book_id・登録 | required | 書籍は必須です。 |
+| book_id・登録 | integer（配列・真偽値・浮動小数点数等も拒否） | 書籍は整数で指定してください。 |
+| book_id・登録 | exists:books,id | 選択された書籍が存在しません。 |
+| book_id・登録 | 本人・同一書籍の進行中計画との重複 | この書籍には既に進行中の読書計画があります。 |
+| target_date・登録／更新 | required | 期日は必須です。 |
+| target_date・登録／更新 | date_format:Y-m-d | 期日は有効な日付を入力してください。 |
+| target_date・登録／更新 | 日本時間の当日以降 | 期日は今日以降の日付を指定してください。 |
+| target_date・更新 | 自身を除く本人・同一書籍の進行中計画との重複 | この書籍には既に進行中の読書計画があるため、期日を変更できません。 |
+
+book_idは整数・文字列の型を確認してからinteger・existsへ進む。各項目のbailにより、
+不正な型・形式の後に不要なDB照会や日付解析を続けない。重複照会は通常の検証エラーがない場合だけ行う。
+更新時の書籍IDは保存済み計画から取得し、自身のIDは重複対象から除外する。
+完了・期限切れ履歴や他会員の計画は重複対象としない。業務上の期日上限は追加しない。
+
+期日はDATEの暦日として扱い、CarbonImmutable::now('Asia/Tokyo')で「当日」を確定する。
+アプリ全体のUTC設定は維持する。読了はCarbonImmutable::now('UTC')を既存UtcDateTimeInTokyoへ渡し、
+UTCで保存して属性取得時は日本時間を返す。UTC 2026-12-03 15:30:45→表示2026-12-04 00:30:45もテスト対象とする。
+
+入力エラーは登録・編集の対象フォームへ戻す。HTMLフォーム用旧入力は検証対象キーだけを取り出し、
+文字列・整数は文字列へ、それ以外の配列・真偽値・浮動小数点数・NULL等は空文字列へ変換する。
+これにより旧入力由来の不正な型を提供Bladeへ渡さず、表示可能な入力値を保持する。JSON要求は既存FormRequestの処理に従う。
+
+### 13-5. 重複制御・トランザクション・通知履歴
+
+登録・更新時は事前の重複照会に加え、既存の生成列＋reading_plans_active_uniqueを最終防御とする。
+SQLSTATE 23000・MySQLエラー1062・指定索引名の一致をすべて確認した場合だけ、
+登録はbook_id、更新はtarget_dateの上記日本語バリデーションエラーへ変換する。
+別索引・名前の類似する索引・他のエラー番号やSQLSTATEは再throwし、既存例外処理へ渡す。
+
+登録・更新・読了・削除はDB::transactionで囲む。
+更新・読了・削除はトランザクション内で対象行をlockForUpdateして再取得し、保存時点の状態で再認可する。
+例外時は部分的な保存・削除を残さず、成功メッセージも設定しない。
+計画削除処理はnotificationsへ削除を行わず、通知履歴の全保存値と書籍・他計画を維持する。
+専用送信台帳・汎用サービス層等は追加していない。
+
+### 13-6. 自動検証の実測結果・初回失敗の修正履歴
+
+以下はユーザーが実行し、STEP 3-C-2〜4-A作業指示で共有した検証記録である。
+今回の最終レビュー・資料更新でCodexが再実行・再計測した結果ではない。
+
+| 検証 | 実測値・結果 |
+|---|---|
+| PHP構文 | 対象11ファイル、全成功 |
+| DB安全確認 | 開発用laravel／テスト専用testingを分離。DatabaseConnectionTest 1件／6 assertions、PASS |
+| [ReadingPlanAuthorizationTest](../tests/Feature/ReadingPlanAuthorizationTest.php) | 27／27成功。全ルートの未認証、非所有者、対象不存在、状態別拒否 |
+| [ReadingPlanCrudTest](../tests/Feature/ReadingPlanCrudTest.php) | 27／27成功。一覧・絞り込み・フォーム・CRUD・再開・UTC日時・通知保持・N+1防止 |
+| [ReadingPlanValidationTest](../tests/Feature/ReadingPlanValidationTest.php) | 51／51成功。指定メッセージ、不正な型・日付、必須・重複、旧入力、DB不変、日本時間境界 |
+| [ReadingPlanWriteIntegrityTest](../tests/Feature/ReadingPlanWriteIntegrityTest.php) | 16／16成功。事前確認後のUNIQUE違反、他DB例外、書込後障害のrollback、ルート解決後の状態変化 |
+| Issue #92追加Feature合計 | 121件成功／1,226 assertions、7.55秒、Failure・Error 0 |
+| 全体回帰 | 1,225件（正常成功1,224・既知Sanctum Deprecation 1）／16,554 assertions、62.17秒、Failure・Error 0 |
+| Issue #91比の全体回帰増分 | テスト数＋121件、Assertions＋1,251件 |
+| Laravel Pint | 261ファイル、規約違反0、PASS |
+| ルーティング | 指定7ルート登録済み、すべてAuthenticate:web適用、PASS |
+| Git Diff Check（実行検証時） | 指摘なし、終了コード0 |
+
+追加Featureは27＋27＋51＋16＝121ケース。全体回帰に含まれるため重複加算しない。
+個別Featureの1,226 assertionsと全体回帰の増分1,251 assertionsは別実行の実測値として記録し、単純合算しない。
+実行時間は単発の参考値。既知Sanctum Deprecationは8-3節の管理対象であり、警告を隠す設定変更や依存更新は行っていない。
+
+[ReadingPlanHttpTestCase](../tests/Feature/ReadingPlanHttpTestCase.php)は既存CreatesApplicationの安全機構を維持し、
+RefreshDatabaseより前にtesting環境・MySQL・設定DB名・実効DB名を確認する。
+固定日時・一時的なイベントDispatcher・クエリログは終了時に復元・解除する。
+競合テストはイベントを利用した再現と実UNIQUE制約の検証であり、並行HTTP実測・負荷試験を実施したものではない。
+
+初回の追加Feature実行は121件中87成功・34失敗、1,226 assertions、終了コード1だった。
+ReadingPlanValidationTestの書籍12ケース・期日22ケースで、フォーム再表示GETの後に旧入力の型を確認し、
+フラッシュセッションの旧入力が破棄された後のNULLを文字列と比較していた。
+同ファイルだけを修正し、GETより前に旧入力を検証し、明示した固定期待値とのassertSameで値・型を厳密比較する構成へ変更した。
+日本語メッセージ・DB不変性・フォーム再表示・不正な型への対応を保持し、テストケースの削除・スキップ・弱体化は行っていない。
+実装コードの変更はなく、修正後の全121件成功および上記全体回帰・Pintの結果を受領した。
+
+### 13-7. ブラウザ検証（ユーザー実測・ChatGPT確認報告）
+
+2026-12-03にチェックリスト14／14項目PASS、スクリーンショット15枚、ChatGPTによる画面・通信結果の確認済みとして共有された。
+スクリーンショット自体はCodexに未提供であり、今回Codexが画像・ブラウザを直接確認した結果ではない。
+
+- PG15：一覧・空一覧・ナビゲーション、すべて／進行中／完了／期限切れの絞り込み。
+- PG16：作成画面、必須入力エラー、正常登録、進行中重複の拒否、入力エラー時の入力保持。
+- PG17：編集画面、既存期日表示、期日変更。
+- 読了と完了日表示、完了時の編集・読了ボタン非表示。
+- 削除確認ダイアログ・正常削除、登録・更新・読了・削除の成功メッセージ。
+
+| 実測項目 | 結果 |
+|---|---|
+| 書籍 | 7つの習慣 |
+| 登録期日→更新期日 | 2026-12-03→2026-12-04 |
+| 完了日 | 2026-12-03 |
+| 一覧・フォーム表示 | HTTP 200 |
+| 書込操作・入力エラー | HTTP 302→200 |
+| 確認用計画 | 削除済み |
+
+期限切れの絞り込みは該当0件での確認に限る。
+期限切れ実データの表示・再開、非所有者の操作拒否のブラウザ確認は#94へ引き継ぐ。
+これらのバックエンド動作は上記Feature Testの検証対象であり、ブラウザ未確認と区別する。
+
+### 13-8. 最終レビュー・保全・Commit前準備
+
+指定11ファイルを直接確認し、Issue #92の受入条件・提供Blade接続・認証認可・状態遷移・日本語検証・
+日時・重複制御・トランザクション・例外処理・通知保持・テスト妥当性を照合した。
+Critical 0・Major 0・Minor 0・Suggestion 0、必須修正事項なし。
+既存11ファイルの変更前後SHA-256を照合し、本工程で実装・テストコードは変更していない。
+AGENTS.md・提供Blade・Model／Enum／Cast・Migration・DB安全機構・DB設計資料も保持する。
+資料更新はREADME.md・本資料だけとし、静的確認・差分確認の結果は作業終了報告に記録する。
+テスト・Pint・DB操作、Commit・Push・PR作成・ブランチ操作は行わない。
+
+### 13-9. 未確認仕様・後続Issueへの引継ぎ
+
+| 対象 | 残作業・継続管理 |
+|---|---|
+| PM未回答 | シート8-1 No.160〜162、完了計画の編集、期限切れ計画の読了、日時方針等はユーザー承認済み採用仕様と区別して管理。PM回答取得済みとは扱わず、開発停止条件にしない |
+| [#93](https://github.com/715OXY/bookshelf-app/issues/93) | 通知・リマインダー、自動失効とexpired_at記録、日本時間20:00の日次処理、通知一覧・既読化、削除後も表示可能なスナップショット、未実行日・再実行・再通知の条件。6節の対象状態・順序・data契約を引き継ぐ。現時点で未実装 |
+| [#94](https://github.com/715OXY/bookshelf-app/issues/94) | 動的ReadingPlanSeeder・DatabaseSeeder統合、公式ID 3の同一バッチ内失効・通知、MS15統合検証、期限切れ実データの表示・再開と非所有者操作拒否のブラウザ確認。Seeder・当該統合検証は未実施 |
+| 検証の限界 | 並行HTTP実測・負荷試験・EXPLAINは未実施。今回の資料更新後にPHPUnit・Pint・ブラウザ検証を再実行していない |
+| Git工程 | Commit・Push・PR・マージ・Issue Closeはユーザー管理下の別工程 |
+
+Issue #91のDB・モデル設計と検証履歴は変更しない。
+上記未確認事項・後続実装を明示したうえで、Issue #92のCommit前準備を完了とする。
