@@ -1,7 +1,8 @@
-# 基本DB設計・ER図
+# DB設計・ER図（基本7テーブル・読書計画基盤）
 
 > Issue #79（2026-11-26）の出版日変更は末尾節と[MS13統合記録](ms13-integration-verification.md)を参照。
 > 基本版の実DB照合結果は過去の履歴。#79の開発DB適用結果と復旧の確認範囲はMS13統合記録を参照。
+> Issue #91（2026-12-03）の読書計画・通知2テーブルはユーザー最終承認済みの採用仕様。H123のPM正式承認は未取得だが、PM回答待ちによるマージ・Issue Close保留は解除。開発用DBへの適用は引き続き保留中。仕様・検証・引継ぎは[読書計画記録](reading-plan.md)を参照。
 
 ## 1. 対象と根拠
 
@@ -11,8 +12,11 @@
 - 参照：シート11・12、関連PM回答
 - 対象：基本機能の実装済み業務テーブル
 
-現行Migration・Model・MySQLのテーブル定義を
-最終照合した結果に基づいて記録する。
+基本7テーブルは、上記記録時点のMigration・Model・MySQLの
+テーブル定義を最終照合した結果を記録する。
+Issue #91の追加2テーブルは、2026-12-03の実Migrationと
+ユーザー共有のtesting DB検証結果に基づいて追記する。
+開発用DBへの適用済みを意味しない。
 
 公式のテーブル仕様書を置き換えるものではない。
 
@@ -29,6 +33,9 @@ erDiagram
     books ||--o{ favorites : receives
     users ||--o{ review_likes : registers
     reviews ||--o{ review_likes : receives
+    users ||--o{ reading_plans : plans
+    books ||--o{ reading_plans : has_plans
+    users |o..o{ notifications : "logical_notifiable_no_FK"
 
     users {
         bigint id PK
@@ -72,11 +79,45 @@ erDiagram
         bigint user_id FK
         bigint review_id FK
     }
+
+    reading_plans {
+        bigint id PK
+        bigint user_id FK
+        bigint book_id FK
+        date target_date
+        string status
+        datetime completed_at
+        datetime expired_at
+        timestamp created_at
+        timestamp updated_at
+        tinyint active_slot "UNSIGNED VIRTUAL"
+    }
+
+    notifications {
+        char id PK "UUID CHAR(36)"
+        string type
+        string notifiable_type
+        bigint notifiable_id "logical reference only"
+        text data "JSON snapshot"
+        timestamp read_at
+        timestamp created_at
+        timestamp updated_at
+    }
 ```
 
 ER図には関連を理解するための主要カラムを記載する。
 全カラムの型・桁数・NULL制約等は、
 公式テーブル仕様書とMigrationを参照する。
+
+本図の実線はDB外部キーの関連、通知への破線は論理関連を表す。
+通知はnotifiable_typeとnotifiable_idで関連先を識別する標準ポリモーフィック構造であり、
+本アプリではUserのNotifiableから利用する。物理FKによる存在保証はなく、
+他のnotifiable型や関連先削除後の通知もDB上は許容する。
+data内のreading_plan_id・book_idはスナップショット情報であり、
+計画・書籍への物理FKやER図の関連線を追加しない。
+
+2026-12-03、ユーザーがGitHub上で本Mermaid ER図の正常表示を目視確認したと共有した。
+STEP 5-D-1の正式作業指示に基づく確認記録であり、今回Codexが再描画・再検証した結果ではない。
 
 ## 3. テーブル構成
 
@@ -89,10 +130,12 @@ ER図には関連を理解するための主要カラムを記載する。
 | book_genres | 5 | 書籍とジャンルの関連 |
 | favorites | 5 | 会員のお気に入り書籍 |
 | review_likes | 5 | 会員のレビューいいね |
-| 合計 | 47 | |
+| reading_plans | 10 | 読書計画のDB・モデル基盤（ユーザー承認済み採用仕様） |
+| notifications | 8 | Laravel標準DB通知基盤（ユーザー承認済み採用仕様） |
+| 合計 | 65 | 基本7テーブル47カラム＋追加2テーブル18カラム |
 
-Laravelの標準管理テーブルは上記ER図から省略する。
-応用機能の追加テーブルは未実装のため含めない。
+Laravelの標準管理テーブルは、今回対象のnotificationsを除いて上記ER図から省略する。
+追加2テーブルはMigration実装・testingでの検証済みであり、開発用DBへの適用は保留中。
 
 ## 4. 外部キーと削除時動作
 
@@ -107,10 +150,14 @@ Laravelの標準管理テーブルは上記ER図から省略する。
 | favorites.book_id | books.id | CASCADE |
 | review_likes.user_id | users.id | RESTRICT |
 | review_likes.review_id | reviews.id | CASCADE |
+| reading_plans.user_id | users.id | RESTRICT |
+| reading_plans.book_id | books.id | CASCADE |
 
 書籍削除時は関連レビュー・ジャンル紐付け・
 お気に入りが削除される。
 レビュー削除に伴い、そのレビューへのいいねも削除される。
+Issue #91のMigration適用後は、書籍に関連する全会員の計画も削除される。
+notificationsには書籍・計画への物理FKを持たせず、通知履歴を保持する。
 
 書籍に紐付くジャンルの削除は許可しない。
 
@@ -124,6 +171,7 @@ Laravelの標準管理テーブルは上記ER図から省略する。
 - book_genres：book_idとgenre_idの組み合わせ
 - favorites：user_idとbook_idの組み合わせ
 - review_likes：user_idとreview_idの組み合わせ
+- reading_plans：user_id・book_id・active_slotの組み合わせ。進行中だけactive_slotが1となり、完了・期限切れの複数履歴を許容する
 
 ### 入力値・NULL制約
 
@@ -131,6 +179,7 @@ Laravelの標準管理テーブルは上記ER図から省略する。
 - reviews.comment：NULL許容
 - books.published_date：NULL許容（Issue #79の新規Migration適用後。基本版はNOT NULL）
 - books.description・image_url：NULL許容
+- reading_plans.status：in_progress・completed・expiredの3値に限定するCHECK制約。大小文字・末尾空白も区別する
 
 usersの2FA関連3カラムはNULLを許容する。
 基本版では2FA機能を有効化していない。
@@ -143,6 +192,8 @@ usersの2FA関連3カラムはNULLを許容する。
 - レビュー編集時のコメント必須化はFormRequestで扱う。
 
 ## 6. 検証記録
+
+以下は基本版の検証履歴。Issue #91の検証対象・実測値・制約は[読書計画記録](reading-plan.md)を参照する。
 
 - Model4クラス、リレーション12定義を確認。
 - 基本業務7テーブルの定義・主要制約を照合。
@@ -159,6 +210,7 @@ usersの2FA関連3カラムはNULLを許容する。
 - [README](../README.md)
 - [MS10モデル・DB関連検証記録](ms10-model-verification.md)
 - [MS10最終統合検証記録](ms10-final-verification.md)
+- [読書計画・通知の採用仕様・検証記録](reading-plan.md)
 
 
 ## Issue #79：books.published_dateのNULL許容
@@ -170,3 +222,99 @@ usersの2FA関連3カラムはNULLを許容する。
 - Bookのdateキャスト、既存のNULL対応表示を維持する。API Resourceの日付変換だけをNULL対応にする。提供Bladeの必須マークは表示制約として残す。
 - Migrationテストはtesting内の接頭辞付き専用テーブルに隔離する。通常業務テーブルとMigration履歴には触れず、DDL後の片付けと接続復元をfinallyで行う。ユーザー実行の隔離テスト結果はMS13統合記録を参照。
 - ユーザー共有では開発DBへの適用後に出版日のNULL許可とMigrationのRanを確認した。開発DBの全データ比較・実rollback・バックアップ復元は未実施。
+
+## Issue #91：読書計画・通知のDB基盤（2026-12-03）
+
+2026-12-03のユーザー最終承認により、現行DB・モデル設計を採用仕様として確定した。
+H123およびH127〜H130に関する既存実装方針案はすべてユーザー承認済みで、PM回答・正式承認は未取得として区別する。
+PM回答待ちを理由とするPR #96のマージ・Issue #91のClose保留を解除する。今回の承認による設計・実装内容の変更はない。
+公式Excel原本は今回直接参照できていない。PM回答の要約は正式作業指示から受領し、
+型・制約は次の実Migrationから転記した。生成ER図画像は実装根拠に使用しない。
+
+- [reading_plans Migration](../database/migrations/2026_12_03_000000_create_reading_plans_table.php)
+- [notifications Migration](../database/migrations/2026_12_03_000001_create_notifications_table.php)
+
+### reading_plansのカラム
+
+| カラム | MySQL型 | NULL許可 | DEFAULT | キー・属性 | 用途 |
+|---|---|---|---|---|---|
+| id | BIGINT UNSIGNED | NO | 明示なし | PK・AUTO_INCREMENT | 計画ID |
+| user_id | BIGINT UNSIGNED | NO | 明示なし | FK → users.id | 計画所有者 |
+| book_id | BIGINT UNSIGNED | NO | 明示なし | FK → books.id | 対象書籍 |
+| target_date | DATE | NO | 明示なし | 下記索引 | 時刻を持たない期日 |
+| status | VARCHAR(32) | NO | 'in_progress' | CHECK・下記索引 | 状態の内部値 |
+| completed_at | DATETIME(0) | YES | NULL | なし | UTCの読了日時 |
+| expired_at | DATETIME(0) | YES | NULL | なし | UTCの実際の失効処理日時 |
+| created_at | TIMESTAMP(0) | YES | NULL | なし | Laravel標準の作成日時 |
+| updated_at | TIMESTAMP(0) | YES | NULL | なし | Laravel標準の更新日時 |
+| active_slot | TINYINT UNSIGNED | YES | 指定なし（生成列） | VIRTUAL・複合UNIQUE | 進行中の重複制御 |
+
+期日はDATE、業務日時はUTCのDATETIMEとして扱う。DATETIME採用は業務日時の格納範囲を確保するためで、
+標準timestampsのTIMESTAMPをDATETIMEへ変更したものではない。
+業務上の状態変更・日時設定は後続Issueの責務とし、状態と日時の複合CHECKは追加していない。
+
+### reading_plansの生成列・制約・索引
+
+生成式は`CASE WHEN status = 'in_progress' THEN 1 ELSE NULL END`。
+通常列のINSERT・UPDATEに応じてDBが再計算し、Modelから生成列を書き込まない。
+UNIQUEに含まれるNULLを許容することで、同じ会員・書籍の完了・期限切れ履歴を複数保持できる。
+単純なUNIQUE(user_id, book_id, status)は使用しない。
+
+| 種別 | 名前（接頭辞なしの場合） | 対象・条件 | 用途・動作 |
+|---|---|---|---|
+| PK | PRIMARY | id | 主キー |
+| INDEX | reading_plans_user_target_index | user_id, target_date | 本人の全状態一覧 |
+| INDEX | reading_plans_user_status_target_index | user_id, status, target_date | 本人の状態別一覧 |
+| INDEX | reading_plans_status_target_index | status, target_date | 失効・通知候補抽出 |
+| INDEX | reading_plans_book_id_index | book_id | 書籍FK・関連計画取得 |
+| UNIQUE | reading_plans_active_unique | user_id, book_id, active_slot | 同一会員・書籍の進行中のみ1件 |
+| FK | reading_plans_user_id_foreign | user_id → users.id | ON DELETE RESTRICT |
+| FK | reading_plans_book_id_foreign | book_id → books.id | ON DELETE CASCADE |
+| CHECK | reading_plans_status_check | CAST(status AS BINARY) IN ('in_progress', 'completed', 'expired') | 3値以外・大小文字違い・末尾空白を拒否 |
+
+ON UPDATEは明示していない。FKは仮想生成列を参照せず、通常のuser_id・book_idを使用する。
+通常索引・UNIQUEを先に作り、その後FKを追加する。
+各通常索引は対象列・列順が異なり、全状態一覧・状態別一覧・日次候補・書籍FKを分担する。
+実行計画による最適化は未実施であり、最適な索引構成であることまでは保証しない。
+
+接頭辞がある場合、FK・CHECK名には実装が接頭辞を明示付与する。
+reading_plansの明示INDEX・UNIQUE名には接頭辞を付けず、テーブル内で使用する。
+Schema作成・CHECK追加SQL・downは同じMigration接続を使用し、テーブル名はGrammarで引用する。
+二組の接頭辞付き隔離テーブルで制約名の非衝突を検証済み。
+検証した13文字接頭辞では、標準通知索引を含む最長索引名は62文字で64文字以内。
+任意の長さの接頭辞への対応を検証済みとは扱わない。
+
+### notificationsのカラム・関連
+
+Laravel 10標準notifications.stubと同じ定義を使用する。標準8カラムで、dataはJSON型ではなくTEXT型。
+
+| カラム | MySQL型 | NULL許可 | DEFAULT | キー・属性 | 用途 |
+|---|---|---|---|---|---|
+| id | CHAR(36) | NO | 明示なし | PK（PRIMARY）・UUID、AUTO_INCREMENTなし | 通知ID |
+| type | VARCHAR(255) | NO | 明示なし | なし | Notificationクラス識別子 |
+| notifiable_type | VARCHAR(255) | NO | 明示なし | 標準複合INDEX | 通知先Modelの型 |
+| notifiable_id | BIGINT UNSIGNED | NO | 明示なし | 標準複合INDEX、物理FKなし | 通知先ModelのID |
+| data | TEXT | NO | 明示なし | なし | 配列をJSONで保存する通知内容 |
+| read_at | TIMESTAMP(0) | YES | NULL | なし | 既読日時、NULLは未読 |
+| created_at | TIMESTAMP(0) | YES | NULL | なし | 作成日時 |
+| updated_at | TIMESTAMP(0) | YES | NULL | なし | 更新日時 |
+
+標準索引はPRIMARY(id)と`notifications_notifiable_type_notifiable_id_index`の
+非一意索引(notifiable_type, notifiable_id)。後者の自動生成名には接続のprefix_indexes設定に従って接頭辞が付く。
+未読件数専用の追加索引、送信台帳、独自通知補助テーブルは追加していない。
+
+Userの既存Notifiableが標準ポリモーフィック関連を提供する。DB外部キーはUserにも書籍・計画にも設けない。
+通知dataのIDは追跡用の値であり、削除後の画面表示を関連レコードの再取得に依存させない。
+書名・期日・本文等のスナップショットはIssue #93で通知発行時に組み立てる。
+
+### 適用・復旧と検証範囲
+
+upは新規2テーブルだけを追加し、既存7テーブルの構造・データを更新しない。
+downは新規2テーブルと全計画・通知データを削除するため、親テーブル保持と新機能データ保持は区別する。
+MySQL DDLには暗黙コミットがあり、テーブル作成とCHECK追加は別DDLである。
+途中失敗時は部分適用状態・Migration履歴・データ・バックアップを確認し、無条件に再実行・初期化しない。
+再適用だけで削除済みデータは復元されない。
+
+適用・down・再適用の実測確認はtesting内の隔離検証。開発用DBへのMigration適用は保留中で、
+今回もDB照会・適用・rollbackは行っていない。
+詳細な復旧条件、実測検証記録、未検証条件は[読書計画記録](reading-plan.md)を参照する。
