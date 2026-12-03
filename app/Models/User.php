@@ -60,6 +60,12 @@ class User extends Authenticatable
         return $this->hasMany(Review::class);
     }
 
+    /** @return HasMany<ReadingPlan> */
+    public function readingPlans(): HasMany
+    {
+        return $this->hasMany(ReadingPlan::class);
+    }
+
     /** @return BelongsToMany<Book> */
     public function favoriteBooks(): BelongsToMany
     {

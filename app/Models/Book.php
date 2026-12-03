@@ -40,6 +40,12 @@ class Book extends Model
         return $this->hasMany(Review::class);
     }
 
+    /** @return HasMany<ReadingPlan> */
+    public function readingPlans(): HasMany
+    {
+        return $this->hasMany(ReadingPlan::class);
+    }
+
     /** @return BelongsToMany<Genre> */
     public function genres(): BelongsToMany
     {
