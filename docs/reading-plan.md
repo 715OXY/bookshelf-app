@@ -1,7 +1,8 @@
 # 読書計画・通知：採用仕様・検証記録
 
 > 1〜12節はIssue #91の設計・検証・承認履歴を保持した記録であり、未実装・未検証等の記述も当時の状態を示す。
-> Issue #92の実装後の状態・採用仕様・検証結果は13節を参照する。
+> 13節はIssue #92の実装・検証時点の記録として保持する。
+> 最新のIssue #93の実装・採用仕様・検証結果・残作業は14節を参照する。
 
 ## 1. 対象と根拠
 
@@ -575,3 +576,235 @@ AGENTS.md・提供Blade・Model／Enum／Cast・Migration・DB安全機構・DB�
 
 Issue #91のDB・モデル設計と検証履歴は変更しない。
 上記未確認事項・後続実装を明示したうえで、Issue #92のCommit前準備を完了とする。
+
+## 14. Issue #93：通知一覧・既読化・日次リマインダー（2026-12-03）
+
+### 14-1. 対象・根拠・承認状態
+
+- 対象：[#93「リマインダーのDB通知・既読化・日次バッチを実装する」](https://github.com/715OXY/bookshelf-app/issues/93)。
+- ブランチ：feature/issue-93-reading-plan-reminders。
+- 基準HEAD：d7a5b82456176c445dd7b221967d41e274c4d8ae。
+- 対象状態：基準HEADに実装6ファイル・テスト3ファイルの未コミット変更を加えた状態。基準HEADは今回の実装コミットではない。
+- 根拠：ユーザー承認済みSTEP 1-B〜3-A・補足指示・3-B-1-R1・3-C-2〜4-A、Issueの受入条件、実コード・提供Blade、共有された実測結果。
+- 開発標準：Laravel AI駆動開発標準 v1.0 — Lite、AGENTS.md v1.2。
+
+以下のPM回答は正式作業指示で共有された内容であり、今回Excel原本を直接再照合したものではない。
+
+| 区分 | 根拠・採用内容 |
+|---|---|
+| 公式要件・共有されたPM回答 | Schedule＋Console Command、Notification facade＋標準DatabaseChannel。H116の自動失効、H117の状態別3timing、H120の日本時間20:00、通知履歴保持を適用 |
+| H118の回答原文 | 「シーディング要件通りです。」。公式Seeder ID 3相当の同一バッチ内失効・3日後通知はシーディング要件に基づく |
+| ユーザー承認済み採用方針 | 失効フェーズを先に確定して通知対象を抽出する処理順序。アプリ全体UTC・日本時間の基準日。未実行日の通知追送なし・未処理失効は次回処理 |
+| H119 | PM回答は「1日1回前提」。通知先・計画・期日・timingによる詳細な重複防止、既読後や期日変更後の再通知条件全体をPM正式承認済みとは扱わない |
+| 今回の具体化判断 | 下記クラス名・コマンド名・日本語文言、一覧の同時刻ID降順、再既読化も成功として最初のread_atを維持、計画ごとのトランザクション |
+| PM未回答事項 | H123・H127〜H130等はユーザー承認済み採用仕様とPM正式回答を区別して継続管理。未回答を開発停止条件にしない |
+
+20261129版Excel原本のシート12未反映という共有情報と、ユーザー側の作業用テーブル仕様書の更新履歴は別に扱う。
+今回Excel・作業用テーブル仕様書・DB設計資料は更新せず、PM回答・正式承認の取得済みとは記載しない。
+
+### 14-2. 実装ファイル・ルート・本人認可
+
+| ファイル | 責務 |
+|---|---|
+| [SendReadingPlanReminders](../app/Console/Commands/SendReadingPlanReminders.php) | reading-plans:send-reminders。開始時の日本時間の基準日を一度確定し、Serviceを呼び出す |
+| [Console Kernel](../app/Console/Kernel.php) | dailyAt('20:00')・timezone('Asia/Tokyo')・withoutOverlapping()で日次登録 |
+| [NotificationController](../app/Http/Controllers/NotificationController.php) | 本人一覧・通知所有者確認・既読化・成功遷移 |
+| [ReadingPlanReminder](../app/Notifications/ReadingPlanReminder.php) | databaseチャネルだけへ同期保存する7項目の通知。ShouldQueueは実装しない |
+| [ReadingPlanReminderService](../app/Services/ReadingPlanReminderService.php) | 自動失効、状態別通知判定、行ロック後の再確認、送信済み確認と通知保存 |
+| [routes/web.php](../routes/web.php) | 既存auth:webグループへ通知2ルートを追加。読書計画7ルートも維持 |
+
+| HTTP | URI | ルート名 | 認証・動作 |
+|---|---|---|---|
+| GET | /notifications | notifications.index | 本人のnotifications()だけをcreated_at降順・同時刻id降順で取得。既読・未読の両方を表示し、自動既読化しない |
+| POST | /notifications/{id}/read | notifications.read | 通知を行ロック付きで取得し、notifiable_typeとnotifiable_idの両方を認証会員と照合 |
+
+全9ルートはauth:web。未認証は既存ログイン処理、他人・異なるmorph typeの通知操作は403、不存在は404となる。
+既読化はリクエストから通知内容・通知先・read_atを取り込まず、ロック後に標準markAsRead()を呼ぶ。
+再要求は成功として扱い、最初のread_at・通知内容を上書きしない。
+成功後はnotifications.indexへ戻り、successに「通知を既読にしました。」を設定する。保存障害時はロールバックし、成功フラッシュを付けない。
+
+提供[通知Blade](../resources/views/notifications/index.blade.php)へ$notificationsを渡し、保存済みdataだけで表示・既読化する。
+計画・書籍を再取得したり、そのリンクを生成したりすることを表示の必須条件にしない。
+書名・本文はBladeのエスケープ表示を利用し、HTMLとして扱わない。
+未読件数は提供[ナビゲーション](../resources/views/layouts/navigation.blade.php)の既存取得を使用する。
+PC・モバイルで同じ本人件数を表示し、不要なView Composerや独自件数保存を追加しない。
+
+### 14-3. 通知data・文言・スナップショット
+
+| キー | 型 | 内容 |
+|---|---|---|
+| timing | string | three_days_before / on_due_date / three_days_after |
+| title | string | 下記の日本語見出し |
+| body | string | 発行時の書名・期日を含む日本語本文 |
+| reading_plan_id | integer | 発行元計画IDのスナップショット |
+| book_id | integer | 発行元書籍IDのスナップショット |
+| book_title | string | 保存時点の書名 |
+| target_date | string（Y-m-d） | 保存時点の期日 |
+
+| timing | title |
+|---|---|
+| three_days_before | 読書計画の期日まであと3日です |
+| on_due_date | 読書計画の期日当日です |
+| three_days_after | 読書計画の期日から3日が経過しました |
+
+本文は「『書名』の読書計画の期日はYYYY-MM-DDです。」とする。
+3日後通知には「読書計画の見直しをご検討ください。」を続ける。これらの文言は今回の設計文言であり、PM指定文言と混同しない。
+標準UUID・通知クラス名・morph通知先・dataをDatabaseChannelで保存する。
+保存後に書名・期日が変わったり計画・書籍が削除されたりしても、既存dataを削除・書換えしない。
+独自通知Model・送信台帳・補助テーブル・新規Migrationは追加していない。
+
+### 14-4. 日次処理・行ロック・再実行
+
+コマンド開始時にCarbonImmutableでAsia/Tokyoの基準日を一度だけ確定する。
+実行中に日付が変わっても同じ基準日を使い、アプリ全体のUTC設定は維持する。
+
+1. 進行中かつtarget_dateが基準日より前の候補をID基準で走査する。
+2. 計画ごとのトランザクション内で対象をlockForUpdateして再取得し、存在・状態・期日を確認する。
+3. 期限切れへ変更し、expired_atがNULLの場合に実際の状態変更日時をUTC保存する。completed_at・既存expired_atを上書きせず、当日期日は失効させない。
+4. 失効フェーズの完了後、次の条件で通知候補をID基準で走査する。
+
+| timing | 基準日との関係 | 保存時に必要な状態 |
+|---|---|---|
+| three_days_before | target_date＝基準日＋3日 | 進行中 |
+| on_due_date | target_date＝基準日 | 進行中 |
+| three_days_after | target_date＝基準日−3日 | 期限切れ |
+
+基準日−3日の進行中計画は、同一コマンド内で失効してから3日後通知の対象となる。
+初めから期限切れの該当計画も対象。完了はすべて対象外で、期日翌日・2日後・4日後等は通知しない。
+chunkById(200)を使用し、処理中に対象集合が減ってもOFFSETによる読み飛ばしを起こさない構成とする。
+
+通知処理も計画ごとのトランザクションとし、計画行ロック後に最新状態・期日を再確認する。
+通知先と書籍は共有ロック付きで取得し、候補抽出時のModel・関連キャッシュに保存判断を依存させない。
+次の全項目が一致する既存通知を確認してから、同じトランザクション内でNotification facadeから同期保存する。
+
+- notifiable_type・notifiable_id。
+- 通知クラスReadingPlanReminder。
+- dataのreading_plan_id・target_date・timing。
+
+重複確認にもFOR UPDATEを使用し、REPEATABLE READでロック取得前の古い読み取り結果へ依存しない。
+既読・未読を問わず送信済みとし、created_atの日付だけでは判定しない。
+新しい期日は通知可能だが、以前通知した期日へ戻すと同じtimingは再送しない。期日変更・再開で通知履歴を消さない。
+
+通知保存の障害は当該通知のトランザクションを戻し、例外を握りつぶして成功終了しない。
+先に確定した失効と保存済み通知は保持する。同日再実行では期限切れも再抽出して未保存通知を回復し、保存済み通知は重複させない。
+日付をまたぐ再実行はその日の対象だけを処理し、未実行日の通知追送・前日通知の回復を保証しない。未処理の失効は次回処理する。
+
+既存CRUDも計画行ロック後に再確認するため、先に確定した読了・期日変更・削除に従って判定する。
+削除済みは通知せず、通知確定後の削除では履歴を保持する。バッチ失効が先なら読了は既存Policyで403となる。
+DB競合・保存障害は通常の対象外スキップと区別する。実並行処理・負荷試験で保証した記録ではない。
+
+### 14-5. テスト構成・初回25件失敗と修正
+
+| テスト | ケース数 | 主な検証責務 |
+|---|---:|---|
+| [NotificationHttpTest](../tests/Feature/NotificationHttpTest.php) | 12 | 認証・本人一覧・並び順・GET不変、403／404、既読化・再要求、削除後スナップショット、既存画面のPC／モバイル未読件数、保存障害 |
+| [ReadingPlanReminderTest](../tests/Feature/ReadingPlanReminderTest.php) | 39 | 状態別3timing、失効・UTC日時・全カラム保持、重複キー、期日変更、障害回復、基準日固定、候補抽出後の変化、行ロック・トランザクション、チャンク境界 |
+| [ReadingPlanReminderScheduleTest](../tests/Feature/ReadingPlanReminderScheduleTest.php) | 4 | コマンド1件登録、毎日20:00・Asia/Tokyo・withoutOverlapping、前後時刻、アプリUTC維持 |
+
+合計55ケース。主要経路はNotification::fake()で完結せず、実際のfacade→DatabaseChannel→DB保存を確認する。
+既存DB・キャスト・CRUDテストの責務は維持し、既存テスト・CreatesApplication・RefreshDatabase前の誤接続防止は変更していない。
+日時・Model／Connection Dispatcher・クエリログは既存ヘルパーとfinallyで復元する。
+イベントによる競合再現テストと、実並行処理試験は区別する。
+
+初回は30成功・25失敗、449 assertions、7.12秒、終了コード1だった。
+
+| 失敗 | 件数 | 原因とSTEP 3-B-1-R1での修正 |
+|---|---:|---|
+| 全カラム比較 | 15 | 保存直後のModelとDB再取得値でDATE表現・属性順・生成列の有無が異なった。実行前後をQuery BuilderのDB保存値へ統一し、実行前の値と仕様上の変更から期待値を構成 |
+| 候補抽出後の変化 | 8 | PendingCommandを返すだけではDispatcher復元後に実行され、再現処理が発火しなかった。監視中のassertExitCode(0)->run()へ変更 |
+| ロック前の通知保存 | 1 | 同じ遅延実行により通知保存・既読化が発火しなかった。監視中に明示実行 |
+| 重複確認SQLの監視 | 1 | Connection Dispatcher復元後に実行され、外側のModel監視だけが有効だった。監視中に明示実行し、外側のテスト階層＋1の業務トランザクションを厳密確認 |
+
+修正はReadingPlanReminderTestだけ。assertSame、発火確認、状態・日時・削除結果、通知先・data・文言を保持し、ケース削除・スキップ・弱体化は行っていない。
+Pint整形後の現在コードも、修正完了時の内容と照合し、空白整形とStrの完全修飾名からimportへの変更以外のロジック変更は確認されなかった。
+
+### 14-6. 品質検証実測・Assertions変動の静的調査
+
+以下はユーザーが実行してSTEP 3-C-2〜4-Aで共有した実測結果であり、今回Codexが再実行・再計測した結果ではない。
+
+| 検証 | 実測値・結果 |
+|---|---|
+| 追加Feature | 55件成功／516 assertions（12＋39＋4） |
+| 全体回帰 | 1,280件、正常成功1,279・既知Sanctum Deprecation 1、17,153 assertions、Failure・Error 0、64.35秒 |
+| PHP構文 | 9ファイル成功 |
+| Laravel Pint | 268ファイル、違反0 |
+| Git Diff Check（ユーザー実行時） | 正常終了 |
+| ルート | 通知2件＋読書計画7件、すべてauth:web |
+| Command／Schedule | reading-plans:send-reminders、0 20 * * *、Asia/Tokyo |
+| DB安全確認 | PASS |
+
+既知Sanctum Deprecationは8-3節の管理対象。新たな実行検証の成功や、未取得の定時起動結果へ読み替えない。
+
+| 全体回帰の実行段階 | ケース数 | Assertions |
+|---|---:|---:|
+| Issue #92 | 1,225 | 16,554 |
+| Issue #93整形前 | 1,280 | 17,057 |
+| Issue #93整形後 | 1,280 | 17,153 |
+
+整形前後の差は96 assertions。個別追加テストの516 assertionsと全体回帰は別実行であり、単純合算しない。
+静的調査で次のデータ依存の変動経路を確認した。
+
+- [ReviewSeeder](../database/seeders/ReviewSeeder.php)の59行目で各書籍のレビュー数をrand(2, 4)により決定する。
+- [DatabaseSeederTest](../tests/Feature/DatabaseSeederTest.php)の260行目以降でレビューごとに6箇所、296行目以降でレビューごとに3箇所と、いいね関連行ごとにassertを実行する。
+- [ReviewLikeSeeder](../database/seeders/ReviewLikeSeeder.php)の24行目はレビュー順序の剰余でいいね数を決めるため、レビュー総数の変動が関連行の検証回数にも影響する。
+- [FavoriteSeeder](../database/seeders/FavoriteSeeder.php)の件数は会員順に決定され、今回確認した経路を乱数によるお気に入り件数の変動とは扱わない。
+- 新規テストにもtimingの対象外分岐、固定データのループ、SQLイベント内のassertがある。固定日時・データセット・監視範囲を確認したが、それだけで今回の96件差を説明したとは扱わない。
+
+変動し得る箇所は特定したが、各実行のテスト別Assertions・生成件数の内訳は未取得であり、96件差の実原因は未確定である。
+日付変化・Pint・乱数のいずれかを根拠なく実原因と断定しない。差分調査目的の再テストは行っていない。
+
+### 14-7. 開発環境の実動作確認（ユーザー実測）
+
+検証日：2026-12-03（JST）。以下は共有された手動操作・ブラウザ・DB比較結果であり、今回CodexがDB照会・画面操作した記録ではない。
+
+| 初期状態 | 件数 |
+|---|---:|
+| users | 6 |
+| books | 14 |
+| reading_plans | 0 |
+| notifications | 0 |
+
+| 確認用計画ID | 書籍 | 期日 | 状態 | 所有者 |
+|---|---|---|---|---|
+| 2 | 7つの習慣 | 2026-12-06 | 進行中 | user_id 2 |
+| 3 | Clean Code | 2026-12-03 | 進行中 | user_id 2 |
+| 4 | FACTFULNESS | 2026-12-03 | 完了 | user_id 2 |
+
+| 検証段階 | 実測結果 |
+|---|---|
+| 初回手動バッチ | 通知2件（3日前1・当日1）、完了計画への通知0。読書計画の全カラム保持。ARTISAN_EXIT_CODE 0 |
+| バッチ前ブラウザ | 10／10 PASS |
+| 通知表示・既読化 | 11／11 PASS。未読件数0→2→1。通知一覧・別画面で既読状態を保持。既読化302→200。共有範囲で予期しないHTTPエラーなし |
+| 同日バッチ再実行 | 計画3件・通知2件、既読1・未読1、新規通知0。計画・通知の全カラム完全一致、UUID・read_at・data・発行日時を保持。ARTISAN_EXIT_CODE 0、COMMAND_EXIT_CODE 0 |
+
+同日再実行後のブラウザ再読み込みは未確認。DB比較の成功を画面再確認済みへ読み替えない。
+自動失効・3日後通知は自動テストで確認済みだが、この開発環境での統合検証には含まれない。
+
+### 14-8. 起動方法・最終レビュー・保全
+
+起動手順は[README](../README.md)のMS15節を参照する。
+schedule:listは登録確認、reading-plans:send-remindersは全会員のDB状態を変更する手動実行、
+schedule:workはスケジューラ常駐起動、実際の日本時間20:00での実行成功は別の確認事項である。
+schedule:runも、その時点で実行対象の処理を起動するコマンドであり、登録表示だけを行うものではない。
+withoutOverlapping()の登録だけに重複防止を依存させず、手動起動にも計画行ロック・送信済み確認を適用する。
+
+指定9ファイルを直接確認し、Critical 0・Major 0・Minor 0・Suggestion 0、必須修正事項なしと判定した。
+認証・所有者・状態・通知契約・日時・競合再確認・障害回復・テスト品質は採用仕様と整合する。
+Issue #93のCommit・PR工程へ進める準備を完了とするが、Git操作・Issue Closeはユーザー管理下の別工程とする。
+今回の変更はREADME.md・本資料だけ。実装・テスト9ファイルと既存Model・Migration・提供Blade・DB安全機構・AGENTS.mdを保持する。
+本工程ではPHPUnit・Pint・Artisan・DB操作・ブラウザ操作を行わず、静的レビューを新たな実行検証の成功とは扱わない。
+
+### 14-9. 未検証事項・Issue #94への引継ぎ
+
+- 実際の日本時間20:00定時起動、およびスケジューラ起動の実測確認。
+- 自動失効・3日後通知の開発環境での統合検証。公式Seeder ID 3相当の自動テストと区別する。
+- 同日バッチ再実行後のブラウザ再読み込み。
+- 実並行処理試験・負荷試験。イベントによる競合再現を実並行処理の検証済みとしない。
+- Assertionsの96件変動の実原因。現時点では未確定として管理する。
+- PM未回答事項の正式回答・正式承認。ユーザー承認済み採用仕様で進める方針は維持する。
+- 新規取得環境での提出前README再現検証。
+- [Issue #94](https://github.com/715OXY/bookshelf-app/issues/94)の動的ReadingPlanSeeder・DatabaseSeeder統合・MS15統合検証は未着手。
+
+開発用DBには上記の確認用計画3件・通知2件が残っているとの報告を受領している。
+Issue #94のSeeder・統合検証前に、保持・再利用・整理の取扱いをユーザー管理下で決定する必要がある。
+今回データ削除・初期化は行っていない。Issue #91・#92の既存設計・検証履歴も保持する。
