@@ -31,7 +31,8 @@ class ReadingReportBasicStatsIntegrationTest extends TestCase
         $this->assertSame('testing', $result->database_name);
     }
 
-    // 集計単位・平均・丸めはユーザー承認済み暫定仕様に基づく。
+    // 本人レビューの集計単位・算術平均・中間丸めなしはPM回答H091・H095に基づく。
+    // 0件平均の内部値0.0・戻り値契約はユーザー承認済み内部技術設計。
     public function test_本人レビューだけを登録者やジャンル所属に関係なく集計する(): void
     {
         $user = User::factory()->create();
