@@ -10,7 +10,8 @@ use PHPUnit\Framework\TestCase;
 
 class ReadingReportBasicStatsTest extends TestCase
 {
-    // S02・S04・S06・S08はユーザー承認済み暫定仕様であり、PM正式承認は未確認。
+    // 集計単位・算術平均・中間丸めなしはPM回答H091・H095に基づく。
+    // 0件平均の内部値0.0・float等の戻り値契約はユーザー承認済み内部技術設計。
     public function test_複数レビューを個別計上し読了冊数だけ重複排除する(): void
     {
         $reviews = $this->makeReviews([[10, 5], [10, 1], [20, 4]]);

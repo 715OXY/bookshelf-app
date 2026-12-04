@@ -2,15 +2,22 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ReadingPlanStatus;
 use App\Http\Controllers\BookController;
 use App\Http\Requests\StoreBookRequest;
 use App\Http\Requests\UpdateBookRequest;
 use App\Models\Book;
 use App\Models\Genre;
+use App\Models\ReadingPlan;
+use App\Models\Review;
 use App\Models\User;
+use App\Notifications\ReadingPlanReminder;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -47,14 +54,16 @@ class BookFoundationTest extends TestCase
     #[DataProvider('所有者限定の操作')]
     public function test_他会員の直接操作は403になる(
         string $method,
-        string $path
+        string $path,
+        bool $validInput = false
     ): void {
         $book = Book::factory()->create();
         $otherUser = User::factory()->create();
+        $payload = $this->認可保護用データを準備する($book, $otherUser);
         $before = $this->DB状態();
 
         $this->actingAs($otherUser, 'web')
-            ->call($method, sprintf($path, $book->id))
+            ->call($method, sprintf($path, $book->id), $validInput ? $payload : [])
             ->assertForbidden();
 
         $this->assertSame($before, $this->DB状態());
@@ -66,6 +75,7 @@ class BookFoundationTest extends TestCase
             '編集画面' => ['GET', '/books/%d/edit'],
             '更新' => ['PUT', '/books/%d'],
             '削除' => ['DELETE', '/books/%d'],
+            '有効入力で更新' => ['PUT', '/books/%d', true],
         ];
     }
 
@@ -251,6 +261,75 @@ class BookFoundationTest extends TestCase
         }
     }
 
+    /** @return array<string, mixed> */
+    private function 認可保護用データを準備する(Book $book, User $otherUser): array
+    {
+        $owner = $book->user;
+        $replacementGenre = Genre::factory()->create();
+        $review = Review::factory()->for($book)->for($otherUser)->create(['rating' => 4]);
+        $book->favoritedByUsers()->attach($otherUser->id);
+        $review->likedByUsers()->attach($owner->id);
+
+        $inProgress = ReadingPlan::factory()->for($book)->for($owner)->create();
+        $completed = ReadingPlan::factory()->for($book)->for($otherUser)->completed()->create();
+        $today = CarbonImmutable::today('Asia/Tokyo');
+        $expired = ReadingPlan::factory()->for($book)->for($otherUser)->state([
+            'target_date' => $today->subDays(3)->toDateString(),
+            'status' => ReadingPlanStatus::Expired,
+            'expired_at' => $today,
+        ])->create();
+
+        foreach ([
+            [$inProgress, $owner, 'three_days_before', false],
+            [$expired, $otherUser, 'three_days_after', true],
+        ] as [$plan, $user, $timing, $read]) {
+            $reminder = new ReadingPlanReminder(
+                $plan->id, $book->id, $book->title, $plan->target_date->toDateString(), $timing
+            );
+            $reminder->id = (string) Str::uuid();
+            Notification::send($user, $reminder);
+            $notice = $user->notifications()->findOrFail($reminder->id);
+
+            if ($read) {
+                $notice->forceFill(['read_at' => $today->utc()->toDateTimeString()])->save();
+            }
+
+            $notice = $notice->fresh();
+            $this->assertSame($read, $notice->read_at !== null);
+            $this->assertSame($reminder->toDatabase($user), $notice->data);
+        }
+
+        $this->assertDatabaseHas('book_genres', ['book_id' => $book->id]);
+        $this->assertDatabaseHas('reviews', ['id' => $review->id, 'book_id' => $book->id]);
+        $this->assertDatabaseHas('favorites', ['user_id' => $otherUser->id, 'book_id' => $book->id]);
+        $this->assertDatabaseHas('review_likes', ['user_id' => $owner->id, 'review_id' => $review->id]);
+        $this->assertDatabaseCount('notifications', 2);
+
+        foreach ([
+            [$inProgress, $owner, ReadingPlanStatus::InProgress],
+            [$completed, $otherUser, ReadingPlanStatus::Completed],
+            [$expired, $otherUser, ReadingPlanStatus::Expired],
+        ] as [$plan, $user, $status]) {
+            $this->assertDatabaseHas('reading_plans', [
+                'id' => $plan->id, 'user_id' => $user->id,
+                'book_id' => $book->id, 'status' => $status->value,
+            ]);
+        }
+
+        $this->assertNotNull($completed->fresh()->completed_at);
+        $this->assertNotNull($expired->fresh()->expired_at);
+
+        return [
+            'title' => '他会員による更新書籍',
+            'author' => '他会員による更新著者',
+            'isbn' => $book->isbn,
+            'published_date' => '2024-02-29',
+            'description' => '他会員による説明の変更',
+            'image_url' => 'https://example.com/changed.jpg',
+            'genres' => [$replacementGenre->id],
+        ];
+    }
+
     /**
      * 本番ルートのパラメータを設定し、FormRequest自体を検証する。
      *
@@ -291,7 +370,7 @@ class BookFoundationTest extends TestCase
     {
         $snapshot = [];
 
-        foreach (['books', 'book_genres'] as $table) {
+        foreach (['books', 'book_genres', 'reviews', 'favorites', 'review_likes', 'reading_plans', 'notifications'] as $table) {
             $snapshot[$table] = DB::table($table)
                 ->orderBy('id')
                 ->get()

@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
 
 class ReadingReportGenreRatingsTest extends TestCase
 {
-    // レビュー単位計上・順位はユーザー承認済み暫定仕様。
+    // ジャンル別のレビュー計上・順位・中間丸めなしはPM回答H093〜H095に基づく。
+    // 戻り値の型・構造はユーザー承認済み内部技術設計。
     public function test_各レビューを各所属ジャンルへ一件ずつ計上する(): void
     {
         $reviews = $this->makeReviews([[10, [5, 1], [1, 2]], [20, [4], [1]]]);

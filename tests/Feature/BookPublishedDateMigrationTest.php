@@ -110,7 +110,10 @@ class BookPublishedDateMigrationTest extends TestCase
 
         $this->assertSame($originalName, DB::getDefaultConnection());
         $this->assertSame($originalSchema, Schema::getFacadeRoot());
-        $this->assertSame($originalConnections, config('database.connections'));
+        $this->assertTrue(
+            $originalConnections === config('database.connections'),
+            'DB接続設定の復元が一致しません。'
+        );
 
         foreach (['users', 'genres', 'books', 'book_genres'] as $table) {
             $remaining = $source->selectOne(
