@@ -45,6 +45,10 @@ class DatabaseSeederTest extends TestCase
         $this->assertBooks($users, $books);
         $this->assertReviews($users, $books, $reviews);
         $this->assertInteractions($users, $books, $reviews);
+        $this->assertDatabaseCount('reading_plans', 6);
+        $this->assertSame(5, User::where('email', 'yamada@example.com')->sole()->readingPlans()->count());
+        $this->assertSame(1, User::where('email', 'suzuki@example.com')->sole()->readingPlans()->count());
+        $this->assertDatabaseCount('notifications', 0);
     }
 
     /**
