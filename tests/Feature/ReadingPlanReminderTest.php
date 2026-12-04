@@ -230,6 +230,98 @@ class ReadingPlanReminderTest extends ReadingPlanHttpTestCase
         return [[false], [true]];
     }
 
+    #[DataProvider('failureProvider')]
+    public function test_失効保存前後の障害は当該計画だけを戻し同日再実行で回復する(bool $afterUpdate): void
+    {
+        $this->travelTo(CarbonImmutable::create(2026, 12, 3, 11, 0, 0, 'UTC'));
+        [$user, $plans] = $this->expirationFailureFixtures();
+        $before = $this->snapshot();
+        $fault = $plans['p2'];
+        $faultBefore = array_column($before['reading_plans'], null, 'id')[$fault->id];
+        $outerLevel = DB::transactionLevel();
+        $this->assertGreaterThanOrEqual(1, $outerLevel);
+        $originalDispatcher = ReadingPlan::getEventDispatcher();
+        $failure = new RuntimeException('issue101-expiration-save-failure');
+        $injected = false;
+        $expire = static fn (array $row, string $time): array => array_replace($row, [
+            'status' => 'expired', 'expired_at' => $time, 'active_slot' => null, 'updated_at' => $time,
+        ]);
+
+        try {
+            $this->withPlanEvent($afterUpdate ? 'updated' : 'updating',
+                function (ReadingPlan $target) use ($fault, $faultBefore, $afterUpdate, $outerLevel, $failure, $expire, &$injected): void {
+                    if ($injected || $target->id !== $fault->id
+                        || $target->getRawOriginal('status') !== 'in_progress'
+                        || $target->status !== ReadingPlanStatus::Expired) {
+                        return;
+                    }
+                    $this->assertSame($outerLevel + 1, DB::transactionLevel());
+                    $row = (array) DB::table('reading_plans')->find($fault->id);
+                    $this->assertSame($afterUpdate ? $expire($faultBefore, '2026-12-03 11:00:00') : $faultBefore, $row);
+                    $injected = true;
+                    throw $failure;
+                }, fn () => $this->artisan('reading-plans:send-reminders')->run());
+            $this->fail('失効保存障害がコマンド呼出元へ伝播していません。');
+        } catch (RuntimeException $exception) {
+            $this->assertSame($failure, $exception);
+            $this->assertSame('issue101-expiration-save-failure', $exception->getMessage());
+        }
+
+        $this->assertTrue($injected);
+        $this->assertSame($originalDispatcher, ReadingPlan::getEventDispatcher());
+        $this->assertSame($outerLevel, DB::transactionLevel());
+        // Service内の個別処理完了を確認し、外側の永続Commitとは区別する。
+        $expected = $before;
+        $expected['reading_plans'] = array_map(fn (array $row): array => $row['id'] === $plans['p1']->id
+            ? $expire($row, '2026-12-03 11:00:00') : $row, $before['reading_plans']);
+        $this->assertSame($expected, $this->snapshot());
+
+        $this->travelTo(CarbonImmutable::create(2026, 12, 3, 12, 0, 0, 'UTC'));
+        $this->artisan('reading-plans:send-reminders')->assertExitCode(0)->run();
+        $expected['reading_plans'] = array_map(fn (array $row): array => in_array($row['id'], [$plans['p2']->id, $plans['p3']->id], true)
+            ? $expire($row, '2026-12-03 12:00:00') : $row, $expected['reading_plans']);
+        $after = $this->snapshot();
+        $this->assertSame($expected['books'], $after['books']);
+        $this->assertSame($expected['reading_plans'], $after['reading_plans']);
+        $this->assertCount(5, $after['notifications']);
+        $afterNotices = array_column($after['notifications'], null, 'id');
+        foreach ($before['notifications'] as $row) {
+            $this->assertArrayHasKey($row['id'], $afterNotices);
+            $this->assertSame($row, $afterNotices[$row['id']]);
+        }
+        $oldIds = array_column($before['notifications'], 'id');
+        $newIds = array_values(array_diff(array_column($after['notifications'], 'id'), $oldIds));
+        $this->assertCount(3, $newIds);
+        $newNotices = DatabaseNotification::query()->whereIn('id', $newIds)->get()->keyBy('data.reading_plan_id');
+        $this->assertEqualsCanonicalizing([$plans['p2']->id, $plans['p4']->id, $plans['p5']->id], $newNotices->keys()->all());
+        foreach ([
+            'p2' => ['three_days_after', '2026-11-30'],
+            'p4' => ['on_due_date', '2026-12-03'],
+            'p5' => ['three_days_before', '2026-12-06'],
+        ] as $role => [$timing, $targetDate]) {
+            $plan = $plans[$role];
+            $notice = $newNotices->get($plan->id);
+            $this->assertNotNull($notice);
+            $reminder = new ReadingPlanReminder($plan->id, $plan->book_id, $plan->book->title,
+                $targetDate, $timing);
+            $this->assertSame($reminder->toDatabase($user), $notice->data);
+            $this->assertSame(ReadingPlanReminder::class, $notice->type);
+            $this->assertSame($user->getMorphClass(), $notice->notifiable_type);
+            $this->assertSame($user->id, $notice->notifiable_id);
+            $this->assertNull($notice->read_at);
+            $this->assertSame('2026-12-03 12:00:00', $notice->getRawOriginal('created_at'));
+            $this->assertSame('2026-12-03 12:00:00', $notice->getRawOriginal('updated_at'));
+        }
+        $this->assertSame($outerLevel, DB::transactionLevel());
+
+        $this->travelTo(CarbonImmutable::create(2026, 12, 3, 13, 0, 0, 'UTC'));
+        $this->artisan('reading-plans:send-reminders')->assertExitCode(0)->run();
+        $this->assertSame($after, $this->snapshot());
+        $this->assertDatabaseCount('notifications', 5);
+        $this->assertSame($outerLevel, DB::transactionLevel());
+        $this->assertSame($originalDispatcher, ReadingPlan::getEventDispatcher());
+    }
+
     public function test_未実行日の通知を追送せず古い進行中の失効だけを処理する(): void
     {
         $user = User::factory()->create();
@@ -401,6 +493,62 @@ class ReadingPlanReminderTest extends ReadingPlanHttpTestCase
             ->where('expired_at', '2026-12-03 12:34:56')->count());
         $this->assertSame(0, ReadingPlan::query()->where('status', 'in_progress')->count());
         $this->assertDatabaseCount('notifications', 0);
+    }
+
+    /** @return array{User, array<string, ReadingPlan>} */
+    private function expirationFailureFixtures(): array
+    {
+        $user = User::factory()->create();
+        $plans = [];
+        $previousId = null;
+        foreach ([
+            'p1' => [ReadingPlanStatus::InProgress, '2026-11-29'],
+            'p2' => [ReadingPlanStatus::InProgress, '2026-11-30'],
+            'p3' => [ReadingPlanStatus::InProgress, '2026-12-02'],
+            'p4' => [ReadingPlanStatus::InProgress, '2026-12-03'],
+            'p5' => [ReadingPlanStatus::InProgress, '2026-12-06'],
+            'p6' => [ReadingPlanStatus::InProgress, '2026-12-04'],
+            'p7' => [ReadingPlanStatus::Completed, '2026-11-30'],
+            'p8' => [ReadingPlanStatus::Expired, '2026-11-30'],
+        ] as $role => [$status, $date]) {
+            $plan = $this->createPlan($user, status: $status, date: $date);
+            $plans[$role] = $plan;
+            if ($previousId !== null) {
+                $this->assertGreaterThan($previousId, $plan->id);
+            }
+            $previousId = $plan->id;
+            $this->assertDatabaseHas('reading_plans', [
+                'id' => $plan->id, 'user_id' => $user->id, 'book_id' => $plan->book_id,
+                'target_date' => $date, 'status' => $status->value,
+                'completed_at' => $role === 'p7' ? '2026-12-02 01:00:00' : null,
+                'expired_at' => $role === 'p8' ? '2026-12-02 11:00:00' : null,
+                'active_slot' => $status === ReadingPlanStatus::InProgress ? 1 : null,
+            ]);
+        }
+        $this->assertCount(8, array_unique(array_map(fn (ReadingPlan $plan): int => $plan->book_id, $plans)));
+        foreach (['p2' => ['three_days_before', true], 'p8' => ['three_days_after', false]] as $role => [$timing, $read]) {
+            $plan = $plans[$role];
+            $reminder = new ReadingPlanReminder($plan->id, $plan->book_id, $plan->book->title,
+                $plan->target_date->toDateString(), $timing);
+            $reminder->id = (string) Str::uuid();
+            Notification::send($user, $reminder);
+            $notice = $user->notifications()->findOrFail($reminder->id);
+            if ($read) {
+                $notice->markAsRead();
+            }
+            $notice = $notice->fresh();
+            $this->assertSame('2026-11-30', $notice->data['target_date']);
+            $this->assertSame($reminder->toDatabase($user), $notice->data);
+            $this->assertSame(ReadingPlanReminder::class, $notice->type);
+            $this->assertSame($user->getMorphClass(), $notice->notifiable_type);
+            $this->assertSame($user->id, $notice->notifiable_id);
+            $this->assertSame($read, $notice->read_at !== null);
+        }
+        $this->assertDatabaseCount('reading_plans', 8);
+        $this->assertDatabaseCount('notifications', 2);
+        $this->assertDatabaseCount('books', 8);
+
+        return [$user, $plans];
     }
 
     private function withQueryListener(Closure $listener, Closure $operation): mixed
