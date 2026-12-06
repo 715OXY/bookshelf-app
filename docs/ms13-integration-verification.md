@@ -5,7 +5,9 @@
 - 基準HEAD：ecfdace05495b6dfd7afdbf58f9fd4aacdca0cac
 - 作業ブランチ：feature/issue-79-integration-verification
 - 規約：AGENTS.md v1.2。提供Bladeは原本・取込済みとも変更禁止。
-- 状態：H103とISBN部分取得等を実装。ISBN70件・全体919件、既知Deprecation1件、Pint223ファイル成功、行カバレッジ95.12%。8079番で2冊の取得・フォーム反映を共有画像で確認。技術レビュー済み、コミット・PR更新・マージ・Close待ち。PM最終レビューと観察範囲外の項目は後続へ引き継ぐ。
+- 当時の状態（2026-12-01、後続追記を参照）：H103とISBN部分取得等を実装。ISBN70件・全体919件、既知Deprecation1件、Pint223ファイル成功、行カバレッジ95.12%。8079番で2冊の取得・フォーム反映を共有画像で確認。技術レビュー済み、コミット・PR更新・マージ・Close待ち。PM最終レビューと観察範囲外の項目は後続へ引き継ぐ。
+
+> 2026-12-05追記：GitHubを読み取り確認し、[PR #83](https://github.com/715OXY/bookshelf-app/pull/83)は2026-12-01マージ済み、[Issue #79](https://github.com/715OXY/bookshelf-app/issues/79)は同日Close済み。本文のマージ・Close待ちは当時の履歴である。919ケース・10,315 assertions・Line95.12%等のMS13実測値を保持する。PM最終承認や未観察範囲の解消を意味しない。MS16の後続結果は[統合検証記録](ms16-integration-verification.md)を参照する。
 
 ## 根拠・承認範囲
 
