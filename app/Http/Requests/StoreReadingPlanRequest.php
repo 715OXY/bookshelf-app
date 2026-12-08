@@ -82,10 +82,10 @@ class StoreReadingPlanRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'book_id.required' => '書籍は必須です。',
+            'book_id.required' => '書籍を選択してください。',
             'book_id.integer' => '書籍は整数で指定してください。',
             'book_id.exists' => '選択された書籍が存在しません。',
-            'book_id.active' => 'この書籍には既に進行中の読書計画があります。',
+            'book_id.active' => 'この書籍は既に進行中の読書計画が存在します。',
             'target_date.required' => '期日は必須です。',
             'target_date.date_format' => '期日は有効な日付を入力してください。',
             'target_date.after_or_equal' => '期日は今日以降の日付を指定してください。',

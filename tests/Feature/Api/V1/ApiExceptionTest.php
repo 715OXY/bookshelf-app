@@ -2,9 +2,13 @@
 
 namespace Tests\Feature\Api\V1;
 
+use App\Exceptions\ApiExceptionRenderer;
 use App\Models\Book;
 use App\Models\User;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ApiExceptionTest extends BookWriteTestCase
 {
@@ -14,7 +18,7 @@ class ApiExceptionTest extends BookWriteTestCase
             ->assertStatus(404)
             ->assertHeader('Content-Type', 'application/json')
             ->assertExactJson([
-                'message' => '指定された書籍は存在しません。',
+                'error' => '書籍が見つかりませんでした。',
             ]);
     }
 
@@ -29,7 +33,7 @@ class ApiExceptionTest extends BookWriteTestCase
             ->assertStatus(404)
             ->assertHeader('Content-Type', 'application/json')
             ->assertExactJson([
-                'message' => '指定された書籍は存在しません。',
+                'error' => '書籍が見つかりませんでした。',
             ]);
 
         $this->assertSame($before, $this->bookSnapshot());
@@ -44,7 +48,7 @@ class ApiExceptionTest extends BookWriteTestCase
             ->assertStatus(404)
             ->assertHeader('Content-Type', 'application/json')
             ->assertExactJson([
-                'message' => '指定された書籍は存在しません。',
+                'error' => '書籍が見つかりませんでした。',
             ]);
 
         $this->assertSame($before, $this->bookSnapshot());
@@ -56,7 +60,7 @@ class ApiExceptionTest extends BookWriteTestCase
             ->assertStatus(404)
             ->assertHeader('Content-Type', 'application/json')
             ->assertExactJson([
-                'message' => '指定されたAPIは存在しません。',
+                'error' => '指定されたAPIは存在しません。',
             ]);
     }
 
@@ -69,7 +73,7 @@ class ApiExceptionTest extends BookWriteTestCase
             ->assertStatus(405)
             ->assertHeader('Content-Type', 'application/json')
             ->assertExactJson([
-                'message' => '許可されていないHTTPメソッドです。',
+                'error' => '許可されていないHTTPメソッドです。',
             ]);
 
         $allowed = array_map(
@@ -134,7 +138,7 @@ class ApiExceptionTest extends BookWriteTestCase
                 ->assertStatus(500)
                 ->assertHeader('Content-Type', 'application/json')
                 ->assertExactJson([
-                    'message' => 'サーバー内部でエラーが発生しました。',
+                    'error' => 'API通信エラーが発生しました。',
                 ])
                 ->assertDontSee('API_TEST_INTERNAL_SECRET');
         } finally {
@@ -143,6 +147,58 @@ class ApiExceptionTest extends BookWriteTestCase
 
         $this->assertTrue($triggered);
         $this->assertSame($before, $this->bookSnapshot());
+    }
+
+    #[DataProvider('httpExceptionCases')]
+    public function test_http例外の単一エラー契約とヘッダーを保持する(
+        int $status,
+        string $message,
+        array $headers
+    ): void {
+        // 実際の障害発生経路ではなく、テスト用例外でRendererの契約を検証する。
+        $exception = new HttpException(
+            $status,
+            'API_TEST_INTERNAL_SECRET',
+            null,
+            $headers
+        );
+
+        $response = TestResponse::fromBaseResponse(
+            app(ApiExceptionRenderer::class)->render($exception)
+        );
+
+        $response->assertStatus($status)
+            ->assertHeader('Content-Type', 'application/json')
+            ->assertExactJson(['error' => $message])
+            ->assertDontSee('API_TEST_INTERNAL_SECRET');
+
+        foreach ($headers as $name => $value) {
+            $response->assertHeader($name, $value);
+        }
+    }
+
+    /**
+     * @return array<string, array{int, string, array<string, string>}>
+     */
+    public static function httpExceptionCases(): array
+    {
+        return [
+            '400' => [400, 'リクエストの形式が正しくありません。', []],
+            '401' => [401, 'Unauthenticated.', ['WWW-Authenticate' => 'Bearer']],
+            '403' => [403, 'この操作を実行する権限がありません。', []],
+            '未定義API404' => [404, '指定されたAPIは存在しません。', []],
+            '405' => [405, '許可されていないHTTPメソッドです。', ['Allow' => 'GET, HEAD']],
+            '413' => [413, 'リクエストのサイズが上限を超えました。', []],
+            '415' => [415, 'サポートされていないメディア形式です。', []],
+            '項目情報なし422' => [422, '入力内容に誤りがあります。', []],
+            '429' => [429, 'リクエスト回数が上限を超えました。', ['Retry-After' => '60']],
+            '500' => [500, 'API通信エラーが発生しました。', []],
+            '502' => [502, 'API通信エラーが発生しました。', []],
+            '503' => [503, 'API通信エラーが発生しました。', ['Retry-After' => '120']],
+            '504' => [504, 'API通信エラーが発生しました。', []],
+            '507' => [507, 'API通信エラーが発生しました。', []],
+            '599' => [599, 'API通信エラーが発生しました。', []],
+        ];
     }
 
     public static function debugModes(): array

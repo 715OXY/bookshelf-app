@@ -57,7 +57,7 @@ class RegistrationBoundaryTest extends TestCase
             ],
             'メール形式が不正' => [
                 ['email' => 'invalid'],
-                ['email' => 'メールアドレスは有効なメールアドレス形式で入力してください。'],
+                ['email' => 'メールアドレスはメール形式で入力してください。'],
             ],
             'メールが256文字' => [
                 ['email' => str_repeat('a', 244).'@example.com'],

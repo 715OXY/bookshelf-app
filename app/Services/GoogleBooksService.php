@@ -85,7 +85,7 @@ class GoogleBooksService
             return $this->normalize($info);
         }
 
-        throw new IsbnLookupException('取得した候補から指定ISBNと一致する書籍情報を確認できませんでした。', 404);
+        throw new IsbnLookupException('書籍が見つかりませんでした。', 404);
     }
 
     /**

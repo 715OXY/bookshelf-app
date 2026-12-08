@@ -158,7 +158,7 @@ class BookWriteConflictTest extends BookWriteTestCase
             $this->post(self::URI, $payload)
                 ->assertStatus(500)
                 ->assertExactJson([
-                    'message' => 'サーバー内部でエラーが発生しました。',
+                    'error' => 'API通信エラーが発生しました。',
                 ]);
         });
 

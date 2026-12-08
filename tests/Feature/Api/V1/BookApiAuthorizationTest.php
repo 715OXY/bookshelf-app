@@ -77,10 +77,10 @@ class BookApiAuthorizationTest extends BookWriteTestCase
                 ]);
             } else {
                 $response->assertExactJson([
-                    'message' => match ($status) {
-                        401 => '認証が必要です。',
-                        403 => 'この操作は許可されていません。',
-                        404 => '指定された書籍は存在しません。',
+                    'error' => match ($status) {
+                        401 => 'Unauthenticated.',
+                        403 => 'この操作を実行する権限がありません。',
+                        404 => '書籍が見つかりませんでした。',
                     },
                 ]);
             }

@@ -64,7 +64,7 @@ class BookTokenAuthenticationTest extends BookWriteTestCase
                 ->assertUnauthorized()
                 ->assertHeader('Content-Type', 'application/json')
                 ->assertHeaderMissing('Location')
-                ->assertExactJson(['message' => '認証が必要です。']);
+                ->assertExactJson(['error' => 'Unauthenticated.']);
 
             $this->assertSame($before, $this->bookSnapshot());
 

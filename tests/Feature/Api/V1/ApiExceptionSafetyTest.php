@@ -58,7 +58,7 @@ class ApiExceptionSafetyTest extends BookWriteTestCase
                 ->assertHeaderMissing('Location')
                 ->assertHeaderMissing('X-Internal-Secret')
                 ->assertExactJson([
-                    'message' => 'サーバー内部でエラーが発生しました。',
+                    'error' => 'API通信エラーが発生しました。',
                 ])
                 ->assertDontSee('API_UNSAFE_SECRET');
         } finally {
