@@ -27,8 +27,10 @@ class StoreBookValidationTest extends BookValidationTestCase
                 'title',
                 'author',
                 'isbn',
+                'published_date',
                 'genres',
             ])
+            ->assertJsonPath('errors.published_date.0', '出版日は必須です。')
             ->assertJsonMissingPath('errors.user_id');
 
         $this->assertDatabaseCount('books', 0);

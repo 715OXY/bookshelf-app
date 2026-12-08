@@ -268,7 +268,7 @@ class IsbnLookupTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         config(['services.google_books.key' => null]);
-        $this->get(self::URL)->assertStatus(503)->assertJsonStructure(['error']);
+        $this->get(self::URL)->assertStatus(503)->assertExactJson(['error' => 'API通信エラーが発生しました。']);
         Http::assertNothingSent();
     }
 
@@ -279,6 +279,9 @@ class IsbnLookupTest extends TestCase
         $before = $this->snapshot();
         Http::fake(['www.googleapis.com/books/v1/volumes*' => Http::response($body, $upstream)]);
         $response = $this->get(self::URL)->assertStatus($status)->assertJsonStructure(['error']);
+        $response->assertExactJson([
+            'error' => $status === 404 ? '書籍が見つかりませんでした。' : 'API通信エラーが発生しました。',
+        ]);
         $this->assertIsString($response->json('error'));
         $this->assertNotSame('', $response->json('error'));
         $response->assertJsonMissingPath('title')->assertDontSee('secret')->assertDontSee('fake-test-key');
@@ -314,6 +317,7 @@ class IsbnLookupTest extends TestCase
             $this->candidate(['industryIdentifiers' => [['type' => 'ISBN_10', 'identifier' => self::ISBN]]]),
         ]);
         $response = $this->get(self::URL)->assertStatus(404)->assertJsonStructure(['error']);
+        $response->assertExactJson(['error' => '書籍が見つかりませんでした。']);
         $this->assertIsString($response->json('error'));
         $this->assertNotSame('', $response->json('error'));
         $this->assertSame(['error'], array_keys($response->json()));
@@ -381,10 +385,10 @@ class IsbnLookupTest extends TestCase
     public static function 通信障害(): array
     {
         return [
-            '名前解決失敗' => [6, 'name resolution failed', 502, '書籍情報の取得に失敗しました。'],
-            '接続失敗は本文にtimeoutがあっても502' => [7, 'timeout', 502, '書籍情報の取得に失敗しました。'],
-            'タイムアウトは本文によらず504' => [28, 'connection failed', 504, '書籍情報の取得がタイムアウトしました。'],
-            '原因情報なしは本文にtimeoutがあっても502' => [null, 'timeout', 502, '書籍情報の取得に失敗しました。'],
+            '名前解決失敗' => [6, 'name resolution failed', 502, 'API通信エラーが発生しました。'],
+            '接続失敗は本文にtimeoutがあっても502' => [7, 'timeout', 502, 'API通信エラーが発生しました。'],
+            'タイムアウトは本文によらず504' => [28, 'connection failed', 504, 'API通信エラーが発生しました。'],
+            '原因情報なしは本文にtimeoutがあっても502' => [null, 'timeout', 502, 'API通信エラーが発生しました。'],
         ];
     }
 
@@ -398,7 +402,7 @@ class IsbnLookupTest extends TestCase
             throw new ConnectionException('timeout fake-test-key');
         });
         $this->get(self::URL)->assertStatus(502)
-            ->assertExactJson(['error' => '書籍情報の取得に失敗しました。'])
+            ->assertExactJson(['error' => 'API通信エラーが発生しました。'])
             ->assertDontSee('fake-test-key');
         $this->assertSame(1, $attempts);
         $this->assertSame($before, $this->snapshot());
@@ -409,7 +413,7 @@ class IsbnLookupTest extends TestCase
         $this->actingAs(User::factory()->create());
         $this->mock(GoogleBooksService::class)->shouldReceive('lookup')->once()->with(self::ISBN)
             ->andThrow(new RuntimeException('private fake-test-key'));
-        $this->get(self::URL)->assertStatus(500)->assertExactJson(['error' => '書籍情報の取得に失敗しました。']);
+        $this->get(self::URL)->assertStatus(500)->assertExactJson(['error' => 'API通信エラーが発生しました。']);
         Http::assertNothingSent();
     }
 

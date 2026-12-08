@@ -55,8 +55,12 @@ class BookReadIntegrityTest extends BookWriteTestCase
 
         if ($status === 200) {
             $response->assertJsonStructure(['data']);
+        } elseif ($status === 422) {
+            $response->assertJsonStructure(['message', 'errors']);
         } else {
-            $response->assertJsonStructure(['message']);
+            $response->assertExactJson([
+                'error' => '書籍が見つかりませんでした。',
+            ]);
         }
 
         $this->assertSame($before, $this->bookSnapshot());

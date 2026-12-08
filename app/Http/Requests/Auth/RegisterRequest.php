@@ -93,7 +93,7 @@ class RegisterRequest extends FormRequest
             'email.required' => 'メールアドレスを入力してください。',
             'email.string' => 'メールアドレスは文字列で入力してください。',
             'email.max' => 'メールアドレスは255文字以下で入力してください。',
-            'email.email' => 'メールアドレスは有効なメールアドレス形式で入力してください。',
+            'email.email' => 'メールアドレスはメール形式で入力してください。',
             'email.unique' => 'このメールアドレスは既に登録されています。',
 
             'password.required' => 'パスワードを入力してください。',

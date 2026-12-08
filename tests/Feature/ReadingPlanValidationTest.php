@@ -31,7 +31,7 @@ class ReadingPlanValidationTest extends ReadingPlanHttpTestCase
     public static function invalidBookProvider(): array
     {
         return [
-            [null, '書籍は必須です。', ''], ['', '書籍は必須です。', ''], [[], '書籍は必須です。', ''],
+            [null, '書籍を選択してください。', ''], ['', '書籍を選択してください。', ''], [[], '書籍を選択してください。', ''],
             [['1'], '書籍は整数で指定してください。', ''], [[['1']], '書籍は整数で指定してください。', ''],
             ['abc', '書籍は整数で指定してください。', 'abc'], [1.5, '書籍は整数で指定してください。', ''],
             [1.0, '書籍は整数で指定してください。', ''],
@@ -87,7 +87,7 @@ class ReadingPlanValidationTest extends ReadingPlanHttpTestCase
         $before = $this->snapshot();
         $errors = ['target_date' => '期日は必須です。'];
         if ($operation === 'store') {
-            $errors['book_id'] = '書籍は必須です。';
+            $errors['book_id'] = '書籍を選択してください。';
         }
         $form = $operation === 'store' ? route('reading-plans.create') : route('reading-plans.edit', $plan);
 
@@ -107,7 +107,7 @@ class ReadingPlanValidationTest extends ReadingPlanHttpTestCase
         $user = User::factory()->create();
         $plan = $this->createPlan($user);
         $before = $this->snapshot();
-        $message = 'この書籍には既に進行中の読書計画があります。';
+        $message = 'この書籍は既に進行中の読書計画が存在します。';
         $this->actingAs($user, 'web')->post(route('reading-plans.store'), [
             'book_id' => $plan->book_id, 'target_date' => '2026-12-10',
         ])->assertRedirect(route('reading-plans.create'))->assertSessionHasErrors(['book_id' => $message]);

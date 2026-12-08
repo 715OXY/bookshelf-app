@@ -30,7 +30,7 @@ class ApiRateLimitTest extends BookWriteTestCase
             ->assertHeader('X-RateLimit-Limit', '60')
             ->assertHeader('X-RateLimit-Remaining', '0')
             ->assertExactJson([
-                'message' => 'リクエスト回数が上限を超えました。',
+                'error' => 'リクエスト回数が上限を超えました。',
             ]);
 
         $this->assertTrue($response->headers->has('Retry-After'));

@@ -107,7 +107,7 @@ class BookWriteTransactionTest extends BookWriteTestCase
             ->assertHeader('Content-Type', 'application/json')
             ->assertHeaderMissing('Location')
             ->assertExactJson([
-                'message' => 'サーバー内部でエラーが発生しました。',
+                'error' => 'API通信エラーが発生しました。',
             ])
             ->assertDontSee('API_TRANSACTION_TEST_INTERNAL_SECRET');
 

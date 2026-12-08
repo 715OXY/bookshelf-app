@@ -41,6 +41,10 @@ class Handler extends ExceptionHandler
                 default => [500, '書籍情報の取得に失敗しました。'],
             };
 
+            if ($status >= 500 && $status < 600) {
+                $message = 'API通信エラーが発生しました。';
+            }
+
             return response()->json(['error' => $message], $status);
         }
 

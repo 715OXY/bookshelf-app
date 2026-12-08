@@ -43,18 +43,18 @@ class ApiExceptionRenderer
 
         if ($e instanceof ModelNotFoundException) {
             return $this->error(
-                '指定された書籍は存在しません。',
+                '書籍が見つかりませんでした。',
                 404
             );
         }
 
         if ($e instanceof AuthenticationException) {
-            return $this->error('認証が必要です。', 401);
+            return $this->error('Unauthenticated.', 401);
         }
 
         if ($e instanceof AuthorizationException) {
             return $this->error(
-                'この操作は許可されていません。',
+                'この操作を実行する権限がありません。',
                 $e->hasStatus() ? $e->status() : 403
             );
         }
@@ -68,7 +68,7 @@ class ApiExceptionRenderer
         }
 
         return $this->error(
-            'サーバー内部でエラーが発生しました。',
+            'API通信エラーが発生しました。',
             500
         );
     }
@@ -80,18 +80,18 @@ class ApiExceptionRenderer
     {
         return match ($status) {
             400 => 'リクエストの形式が正しくありません。',
-            401 => '認証が必要です。',
-            403 => 'この操作は許可されていません。',
+            401 => 'Unauthenticated.',
+            403 => 'この操作を実行する権限がありません。',
             404 => '指定されたAPIは存在しません。',
             405 => '許可されていないHTTPメソッドです。',
             413 => 'リクエストのサイズが上限を超えました。',
             415 => 'サポートされていないメディア形式です。',
             422 => '入力内容に誤りがあります。',
             429 => 'リクエスト回数が上限を超えました。',
-            500 => 'サーバー内部でエラーが発生しました。',
-            503 => '現在サービスを利用できません。',
+            500 => 'API通信エラーが発生しました。',
+            503 => 'API通信エラーが発生しました。',
             default => $status >= 500
-                ? 'サーバー内部でエラーが発生しました。'
+                ? 'API通信エラーが発生しました。'
                 : 'リクエストを処理できませんでした。',
         };
     }
@@ -107,7 +107,9 @@ class ApiExceptionRenderer
         array $headers = []
     ): JsonResponse {
         return response()->json([
-            'message' => $message,
+            'error' => $status >= 500 && $status < 600
+                ? $this->messageForStatus($status)
+                : $message,
         ], $status, $headers);
     }
 }

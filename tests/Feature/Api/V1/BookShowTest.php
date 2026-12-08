@@ -150,7 +150,7 @@ class BookShowTest extends BookReadTestCase
             ->assertNotFound()
             ->assertHeader('Content-Type', 'application/json')
             ->assertExactJson([
-                'message' => '指定された書籍は存在しません。',
+                'error' => '書籍が見つかりませんでした。',
             ]);
     }
 

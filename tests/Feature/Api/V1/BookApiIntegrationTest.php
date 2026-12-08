@@ -130,7 +130,7 @@ class BookApiIntegrationTest extends BookWriteTestCase
         $this->get($uri)
             ->assertNotFound()
             ->assertExactJson([
-                'message' => '指定された書籍は存在しません。',
+                'error' => '書籍が見つかりませんでした。',
             ]);
 
         $this->get(self::URI.'?keyword='.$updated['isbn'])

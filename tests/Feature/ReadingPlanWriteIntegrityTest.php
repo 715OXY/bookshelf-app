@@ -34,7 +34,7 @@ class ReadingPlanWriteIntegrityTest extends ReadingPlanHttpTestCase
         $this->assertTrue($injected);
         $field = $operation === 'store' ? 'book_id' : 'target_date';
         $message = $operation === 'store'
-            ? 'この書籍には既に進行中の読書計画があります。'
+            ? 'この書籍は既に進行中の読書計画が存在します。'
             : 'この書籍には既に進行中の読書計画があるため、期日を変更できません。';
         $form = $operation === 'store' ? route('reading-plans.create') : route('reading-plans.edit', $plan);
         $response->assertRedirect($form)->assertSessionHasErrors([$field => $message])->assertSessionMissing('success');
