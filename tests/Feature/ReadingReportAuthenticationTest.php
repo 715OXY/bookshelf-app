@@ -21,7 +21,6 @@ class ReadingReportAuthenticationTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
-        config(['app.url' => 'http://localhost']);
     }
 
     protected function beforeRefreshingDatabase(): void

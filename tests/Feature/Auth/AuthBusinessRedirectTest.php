@@ -18,8 +18,6 @@ class AuthBusinessRedirectTest extends TestCase
         parent::setUp();
 
         $this->withoutVite();
-
-        config(['app.url' => 'http://localhost']);
     }
 
     #[DataProvider('復帰対象の業務画面')]
